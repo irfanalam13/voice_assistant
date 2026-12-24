@@ -1,0 +1,118 @@
+
+from app.llm import generate_response
+from app.memory_retriever import retrieve_fact
+from app.tools.dispatcher import handle_tool_request
+
+
+FACT_RESPONSE_TEMPLATES = {
+    "learning_technologies": "You told me you're learning {value}.",
+    "current_project": "You told me you're currently building {value}.",
+    "favorite_project": "You told me your favorite project is {value}.",
+    "university_program": "You told me you're studying {value}.",
+}
+
+
+def build_fact_response(fact: dict) -> str:
+    """Build an answer directly from a verified database fact."""
+
+    fact_key = fact["fact_key"]
+    fact_value = fact["fact_value"]
+
+    template = FACT_RESPONSE_TEMPLATES.get(
+        fact_key,
+        "According to my stored memory, {value}.",
+    )
+
+    return template.format(value=fact_value)
+
+
+def build_tool_response(tool_result: dict) -> str:
+    """Convert a tool result into a natural-language response."""
+
+    tool_name = tool_result["tool_name"]
+    result = tool_result["result"]
+
+    if tool_name == "calculator":
+        return f"The result is {result}."
+
+    if tool_name == "current_datetime":
+        return (
+            f"It's {result['time']} on {result['day']}, "
+            f"{result['date']} "
+            f"(timezone: {result['timezone']})."
+        )
+
+    return "The tool completed successfully."
+
+
+def route_request(question: str, history: list | None = None) -> dict:
+    """
+    Route requests using memory, tools, or the LLM.
+
+    Priority:
+        1. Verified personal memory
+        2. Unknown personal information
+        3. Available tools
+        4. General-purpose LLM
+    """
+
+    memory_result = retrieve_fact(question)
+    status = memory_result["status"]
+
+    if status == "FOUND":
+        response = build_fact_response(memory_result["fact"])
+
+        return {
+            "status": "FOUND",
+            "response": response,
+        }
+
+    if status == "UNKNOWN":
+        response = (
+            "I don't have that information in my verified memory yet, "
+            "so I don't want to guess."
+        )
+
+        return {
+            "status": "UNKNOWN",
+            "response": response,
+        }
+
+    if status == "NOT_PERSONAL":
+        tool_result = handle_tool_request(question)
+
+        if tool_result is not None:
+            if tool_result["status"] == "SUCCESS":
+                response = build_tool_response(tool_result)
+
+                return {
+                    "status": "TOOL_EXECUTED",
+                    "response": response,
+                    "tool_name": tool_result["tool_name"],
+                    "tool_result": tool_result["result"],
+                }
+
+            return {
+                "status": "TOOL_ERROR",
+                "response": (
+                    "I couldn't complete that calculation: "
+                    f"{tool_result['error']}"
+                ),
+                "tool_name": tool_result["tool_name"],
+            }
+
+        response = generate_response(
+            question,
+            history=history,
+            facts=[],
+        )
+
+        return {
+            "status": "NOT_PERSONAL",
+            "response": response,
+        }
+
+    return {
+        "status": status,
+        "response": "I'm sorry, I couldn't process your request.",
+    }
