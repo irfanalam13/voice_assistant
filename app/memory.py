@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.embeddings import generate_embedding
+from app.embeddings import EMBEDDING_MODEL, generate_embedding
 
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -107,7 +107,7 @@ def save_message(role: str, content: str):
                 (
                     message_id,
                     json.dumps(vector),
-                    "nomic-embed-text",
+                    EMBEDDING_MODEL,
                     created_at,
                 ),
             )
@@ -173,9 +173,9 @@ def index_missing_embeddings() -> int:
             FROM conversations c
             LEFT JOIN embeddings e
                 ON c.id = e.conversation_id
-            WHERE e.id IS NULL
+            WHERE e.id IS NULL OR e.model != ?
             ORDER BY c.id
-        """).fetchall()
+        """, (EMBEDDING_MODEL,)).fetchall()
 
     indexed = 0
 
@@ -187,14 +187,18 @@ def index_missing_embeddings() -> int:
         with get_connection() as connection:
             connection.execute(
                 """
-                INSERT OR IGNORE INTO embeddings
+                INSERT INTO embeddings
                 (conversation_id, vector, model, created_at)
                 VALUES (?, ?, ?, ?)
+                ON CONFLICT(conversation_id) DO UPDATE SET
+                    vector = excluded.vector,
+                    model = excluded.model,
+                    created_at = excluded.created_at
                 """,
                 (
                     row["id"],
                     json.dumps(vector),
-                    "nomic-embed-text",
+                    EMBEDDING_MODEL,
                     datetime.now(timezone.utc).isoformat(),
                 ),
             )
@@ -421,8 +425,13 @@ def search_conversation_pairs(
 
             WHERE user_msg.role = 'user'
               AND (? IS NULL OR user_msg.id != ?)
+              AND embeddings.model = ?
             """,
-            (exclude_message_id, exclude_message_id),
+            (
+                exclude_message_id,
+                exclude_message_id,
+                EMBEDDING_MODEL,
+            ),
         ).fetchall()
 
         results = []

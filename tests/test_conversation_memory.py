@@ -33,7 +33,7 @@ def memory_db(tmp_path, monkeypatch):
     return db_path
 
 
-def add_message(db_path, role, content, vector=None):
+def add_message(db_path, role, content, vector=None, model=None):
     with sqlite3.connect(db_path) as connection:
         cursor = connection.execute(
             """
@@ -54,7 +54,7 @@ def add_message(db_path, role, content, vector=None):
                 (
                     message_id,
                     json.dumps(vector),
-                    "test-model",
+                    model or memory.EMBEDDING_MODEL,
                     "2026-12-24T00:00:00+00:00",
                 ),
             )
@@ -136,6 +136,78 @@ def test_search_rejects_empty_query(memory_db):
 def test_search_rejects_invalid_limit(memory_db):
     with pytest.raises(ValueError, match="Limit must be greater than zero"):
         memory.search_conversation_pairs("Django", limit=0)
+
+
+def test_search_excludes_embeddings_from_other_models(
+    memory_db, monkeypatch
+):
+    add_message(
+        memory_db, "user", "Old model question",
+        [1.0, 0.0], model="old-model",
+    )
+    add_message(memory_db, "assistant", "Old model answer")
+
+    add_message(
+        memory_db, "user", "Current model question", [0.0, 1.0]
+    )
+    add_message(memory_db, "assistant", "Current model answer")
+
+    monkeypatch.setattr(
+        memory, "generate_embedding", lambda _: [0.0, 1.0]
+    )
+
+    results = memory.search_conversation_pairs("Current model question")
+
+    assert len(results) == 1
+    assert results[0]["user_message"] == "Current model question"
+    assert results[0]["assistant_message"] == "Current model answer"
+
+
+def test_index_missing_embeddings_reindexes_outdated_models(
+    memory_db, monkeypatch
+):
+    message_id = add_message(
+        memory_db, "user", "Old model question",
+        [1.0, 0.0], model="old-model",
+    )
+
+    monkeypatch.setattr(memory, "EMBEDDING_MODEL", "new-model")
+    monkeypatch.setattr(
+        memory, "generate_embedding", lambda _: [0.0, 1.0]
+    )
+
+    assert memory.index_missing_embeddings() == 1
+
+    with sqlite3.connect(memory_db) as connection:
+        row = connection.execute(
+            "SELECT vector, model FROM embeddings WHERE conversation_id = ?",
+            (message_id,),
+        ).fetchone()
+
+    assert json.loads(row[0]) == [0.0, 1.0]
+    assert row[1] == "new-model"
+
+
+def test_save_message_uses_configured_embedding_model(
+    memory_db, monkeypatch
+):
+    monkeypatch.setattr(memory, "EMBEDDING_MODEL", "configured-model")
+    monkeypatch.setattr(
+        memory, "generate_embedding", lambda _: [0.1, 0.2]
+    )
+
+    message_id = memory.save_message("user", "A new message")
+
+    with sqlite3.connect(memory_db) as connection:
+        row = connection.execute(
+            "SELECT vector, model FROM embeddings WHERE conversation_id = ?",
+            (message_id,),
+        ).fetchone()
+
+    assert json.loads(row[0]) == [0.1, 0.2]
+    assert row[1] == "configured-model"
+
+
 
 def test_search_pairs_multiple_conversations_correctly(
     memory_db, monkeypatch

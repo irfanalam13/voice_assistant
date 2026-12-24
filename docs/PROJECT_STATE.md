@@ -1,6 +1,6 @@
 # Personal AI Assistant — Project State
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 ## Project goal
 
@@ -38,6 +38,10 @@ The assistant should support voice interaction, local LLM responses, persistent 
 - Personal fact storage
 - Automatic fact extraction using LLM and deterministic Python rules
 - Source message IDs associated with saved facts
+- Semantic retrieval of historical user-assistant conversation pairs
+- Current-message exclusion during historical retrieval
+- Cosine similarity validation and relevance ranking
+- Recent duplicate conversation filtering
 
 ### Request routing
 - Personal memory retrieval
@@ -64,10 +68,13 @@ The assistant should support voice interaction, local LLM responses, persistent 
 - `app/response_router.py`: Coordinates memory, tools, and LLM responses.
 - `app/memory_retriever.py`: Retrieves relevant personal and general knowledge.
 - `app/llm.py`: Local LLM integration.
+- `app/memory.py`: Persistent memory and semantic conversation retrieval.
+- `tests/test_conversation_memory.py`: Conversation retrieval tests.
+- `tests/test_llm.py`: LLM context serialization and security-rule tests.
 
 Verify actual local files before making architectural changes.
 
-## Verified status — 2026-12-24
+## Verified status — 2026-12-25
 
 - Calculator tests pass.
 - Intent router tests pass.
@@ -79,7 +86,14 @@ Verify actual local files before making architectural changes.
 - Compound incomplete expressions are detected.
 - Piper import migrated to `from piper_tts import PiperVoice`.
 - Piper import verified with DeprecationWarning treated as an error.
-- Full test suite: 100 passed.
+- Full test suite: 118 passed.
+- Historical conversation pairs are retrieved using semantic similarity.
+- Current user messages are excluded from historical retrieval.
+- Personal facts and historical conversations are serialized as structured JSON.
+- Memory security rules distinguish historical messages from the active user request.
+- Tests verify that malicious historical content is serialized as data.
+- LLM tests: 8 passed.
+- Git whitespace validation: `git diff --check` passed.
 - One successful live voice interaction verified:
   "Calculate 125 multiplied by 8" → calculator result 1000 → spoken response.
 
@@ -113,6 +127,6 @@ The successful voice interaction is one verified sample, not proof of robust voi
 
 The core voice, memory, routing, and basic tool-execution pipeline exists.
 
-The latest verified milestone is 100 passing tests and a successful Piper import migration.
+The latest verified milestone is 118 passing tests, including semantic conversation retrieval and LLM context-security tests.
 
-Next development phase: strengthen the agent's conversation context and memory-driven behavior before expanding its tool capabilities.
+Next development phase: evaluate memory retrieval quality, context relevance, and actual local-model prompt-injection resistance before expanding tool capabilities.
