@@ -236,3 +236,57 @@ def test_general_question_falls_back_to_llm(monkeypatch):
 
     assert result["status"] == "NOT_PERSONAL"
     assert result["response"] == "FastAPI is a Python web framework."
+
+
+
+@pytest.mark.parametrize(
+    "question, expected_response",
+    [
+        (
+            "Calculate 125 multiplied by",
+            "Your calculation is incomplete. What number should I multiply 125 by?",
+        ),
+        (
+            "Calculate 125 plus",
+            "Your calculation is incomplete. What number should I add to 125?",
+        ),
+        (
+            "Calculate 125 divided by",
+            "Your calculation is incomplete. What number should I divide 125 by?",
+        ),
+        (
+            "Compute 100 minus",
+            "Your calculation is incomplete. What number should I subtract from 100?",
+        ),
+    ],
+)
+def test_incomplete_calculation_never_reaches_tool_or_llm(
+    monkeypatch,
+    question,
+    expected_response,
+):
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: {
+            "status": "NOT_PERSONAL",
+            "fact": None,
+        },
+    )
+
+    def fail_if_called(*args, **kwargs):
+        pytest.fail("Incomplete calculation must not reach tools or LLM")
+
+    monkeypatch.setattr(
+        "app.response_router.handle_tool_request",
+        fail_if_called,
+    )
+
+    monkeypatch.setattr(
+        "app.response_router.generate_response",
+        fail_if_called,
+    )
+
+    result = route_request(question)
+
+    assert result["status"] == "NEEDS_CLARIFICATION"
+    assert result["response"] == expected_response

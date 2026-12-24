@@ -2,6 +2,7 @@
 from app.llm import generate_response
 from app.memory_retriever import retrieve_fact
 from app.tools.dispatcher import handle_tool_request
+from app.tools.intent_router import detect_incomplete_calculation
 
 
 FACT_RESPONSE_TEMPLATES = {
@@ -52,8 +53,9 @@ def route_request(question: str, history: list | None = None) -> dict:
     Priority:
         1. Verified personal memory
         2. Unknown personal information
-        3. Available tools
-        4. General-purpose LLM
+        3. Incomplete calculation clarification
+        4. Available tools
+        5. General-purpose LLM
     """
 
     memory_result = retrieve_fact(question)
@@ -79,6 +81,16 @@ def route_request(question: str, history: list | None = None) -> dict:
         }
 
     if status == "NOT_PERSONAL":
+
+        # Never send an explicitly incomplete calculation to a tool or LLM.
+        clarification = detect_incomplete_calculation(question)
+
+        if clarification is not None:
+            return {
+                "status": "NEEDS_CLARIFICATION",
+                "response": clarification,
+            }
+
         tool_result = handle_tool_request(question)
 
         if tool_result is not None:
