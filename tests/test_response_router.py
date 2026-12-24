@@ -68,7 +68,12 @@ def test_general_question_calls_llm_once(monkeypatch):
             "fact": None,
         }
 
-    def fake_generate_response(question, history=None, facts=None):
+    def fake_generate_response(
+        question,
+        history=None,
+        facts=None,
+        conversation_memories=None,
+    ):
         calls.append({
             "question": question,
             "history": history,
@@ -216,9 +221,13 @@ def test_general_question_falls_back_to_llm(monkeypatch):
     def fake_tool_request(question):
         return None
 
-    def fake_generate_response(question, history=None, facts=None):
+    def fake_generate_response(
+        question,
+        history=None,
+        facts=None,
+        conversation_memories=None,
+    ):
         return "FastAPI is a Python web framework."
-
     monkeypatch.setattr(
         "app.response_router.retrieve_fact",
         fake_retrieve,

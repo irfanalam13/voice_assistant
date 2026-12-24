@@ -83,10 +83,11 @@ def run_voice_assistant(duration: int = 5) -> str:
 
     # 6. Route the request.
     print("\n[5/7] Routing your request...")
-
+    
     routing_result = route_request(
         recognized_text,
         history=history,
+        current_message_id=message_id,
     )
 
     status = routing_result["status"]

@@ -208,18 +208,38 @@ def cosine_similarity(
     vector_a: list[float],
     vector_b: list[float],
 ) -> float:
-    """Calculate cosine similarity between two vectors."""
+    """Calculate cosine similarity between two embedding vectors."""
 
-    dot_product = sum(a * b for a, b in zip(vector_a, vector_b))
+    if not vector_a or not vector_b:
+        raise ValueError("Embedding vectors cannot be empty.")
 
-    norm_a = math.sqrt(sum(a * a for a in vector_a))
-    norm_b = math.sqrt(sum(b * b for b in vector_b))
+    if len(vector_a) != len(vector_b):
+        raise ValueError(
+            "Embedding vectors must have the same dimensions."
+        )
+
+    for vector in (vector_a, vector_b):
+        if any(
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not math.isfinite(value)
+            for value in vector
+        ):
+            raise ValueError(
+                "Embedding vectors must contain finite numbers."
+            )
+
+    dot_product = sum(
+        a * b for a, b in zip(vector_a, vector_b)
+    )
+
+    norm_a = math.sqrt(sum(value * value for value in vector_a))
+    norm_b = math.sqrt(sum(value * value for value in vector_b))
 
     if norm_a == 0 or norm_b == 0:
         return 0.0
 
     return dot_product / (norm_a * norm_b)
-
 
 def search_memories(
     query: str,
@@ -344,3 +364,92 @@ def get_facts(category: str | None = None) -> list[dict]:
             ).fetchall()
 
     return [dict(row) for row in rows]
+
+
+
+def search_conversation_pairs(
+    query: str,
+    limit: int = 5,
+    exclude_message_id: int | None = None,
+) -> list[dict]:
+    """
+    Retrieve semantically relevant user messages with their corresponding
+    assistant replies.
+
+    An assistant reply belongs to a user message only when no newer user
+    message appears between them.
+    """
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("Search query cannot be empty")
+
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
+        raise ValueError("Limit must be greater than zero")
+
+    query_vector = generate_embedding(query.strip())
+
+    connection = get_connection()
+
+    try:
+        rows = connection.execute(
+            """                
+            SELECT
+                user_msg.id,
+                user_msg.content AS user_message,
+                user_msg.created_at,
+                embeddings.vector AS vector,
+
+                (
+                    SELECT assistant_msg.content
+                    FROM conversations AS assistant_msg
+                    WHERE assistant_msg.role = 'assistant'
+                      AND assistant_msg.id > user_msg.id
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM conversations AS next_user
+                          WHERE next_user.role = 'user'
+                            AND next_user.id > user_msg.id
+                            AND next_user.id < assistant_msg.id
+                      )
+                    ORDER BY assistant_msg.id
+                    LIMIT 1
+                ) AS assistant_message
+
+            FROM conversations AS user_msg
+
+            INNER JOIN embeddings
+                ON embeddings.conversation_id = user_msg.id
+
+            WHERE user_msg.role = 'user'
+              AND (? IS NULL OR user_msg.id != ?)
+            """,
+            (exclude_message_id, exclude_message_id),
+        ).fetchall()
+
+        results = []
+
+        for row in rows:
+            stored_vector = json.loads(row["vector"])
+
+            similarity = cosine_similarity(query_vector, stored_vector)
+
+            # Ignore unrelated conversations with zero similarity.
+            if similarity <= 0:
+                continue
+
+            results.append({
+                "id": row["id"],
+                "user_message": row["user_message"],
+                "assistant_message": row["assistant_message"],
+                "created_at": row["created_at"],
+                "similarity": round(similarity, 4),
+            })
+
+        results.sort(
+            key=lambda item: item["similarity"],
+            reverse=True,
+        )
+
+        return results[:limit]
+
+    finally:
+        connection.close()

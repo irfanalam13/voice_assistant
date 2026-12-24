@@ -3,7 +3,7 @@ from app.llm import generate_response
 from app.memory_retriever import retrieve_fact
 from app.tools.dispatcher import handle_tool_request
 from app.tools.intent_router import detect_incomplete_calculation
-
+from app.memory import search_conversation_pairs
 
 FACT_RESPONSE_TEMPLATES = {
     "learning_technologies": "You told me you're learning {value}.",
@@ -46,7 +46,12 @@ def build_tool_response(tool_result: dict) -> str:
     return "The tool completed successfully."
 
 
-def route_request(question: str, history: list | None = None) -> dict:
+  
+def route_request(
+    question: str,
+    history: list | None = None,
+    current_message_id: int | None = None,
+) -> dict:
     """
     Route requests using memory, tools, or the LLM.
 
@@ -113,10 +118,36 @@ def route_request(question: str, history: list | None = None) -> dict:
                 "tool_name": tool_result["tool_name"],
             }
 
+        # Retrieve semantically relevant historical conversations.
+        try:
+            conversation_memories = search_conversation_pairs(
+                question,
+                limit=3,
+                exclude_message_id=current_message_id,
+            )
+
+            # Recent history already contains these exchanges.
+            recent_user_messages = {
+                item.get("content", "").strip()
+                for item in (history or [])
+                if item.get("role") == "user"
+            }
+
+            conversation_memories = [
+                item
+                for item in conversation_memories
+                if item["user_message"] not in recent_user_messages
+            ]
+
+        except Exception as error:
+            print(f"Warning: Conversation retrieval failed: {error}")
+            conversation_memories = []
+
         response = generate_response(
             question,
             history=history,
             facts=[],
+            conversation_memories=conversation_memories,
         )
 
         return {

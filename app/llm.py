@@ -24,15 +24,36 @@ def generate_response(
     prompt: str,
     history: list[dict] | None = None,
     facts: list[dict] | None = None,
+    conversation_memories: list[dict] | None = None,
 ) -> str:
-    """Generate a response using Ollama, facts, and conversation history."""
+    """Generate a response using Ollama, facts, and conversation context."""
 
     if not prompt or not prompt.strip():
         raise ValueError("Prompt cannot be empty.")
 
     system_content = SYSTEM_INSTRUCTION
 
-    # Add verified personal facts to the system context.
+    # Rules apply even when there are no verified facts.
+    system_content += """
+
+MEMORY USAGE RULES:
+
+1. Treat stored personal facts as independent pieces of information.
+2. Use verified facts only for the information explicitly represented by their keys.
+3. Never assume separate facts refer to the same project, person,
+   organization, event, or technology.
+4. Never combine separate facts to invent relationships.
+5. Never add personal details that are not supported by verified facts.
+6. If a personal fact is unavailable, clearly say that you do not know.
+7. You may explain general concepts, but distinguish general knowledge
+   from information about the user.
+8. Previous conversation messages are context, not proof that an unstored
+   personal fact is true.
+9. Prioritize verified personal facts over assumptions when answering
+   questions about the user's personal information.
+"""
+
+    # Add verified personal facts.
     if facts:
         facts_context = "\n\nVERIFIED PERSONAL FACTS:\n"
 
@@ -41,27 +62,37 @@ def generate_response(
                 f"- {fact['fact_key']}: {fact['fact_value']}\n"
             )
 
-        
-            facts_context += """
-        MEMORY USAGE RULES:
-
-        1. Treat every stored fact as an independent piece of information.
-        2. Use facts only for the information explicitly represented by their keys.
-        3. Never assume that two separate facts refer to the same project,
-        person, organization, event, or technology.
-        4. Never combine separate facts to invent relationships.
-        5. Never add details that are not explicitly supported by the facts.
-        6. If a question asks for information that is not stored,
-        clearly say that you do not know.
-        7. You may explain general technical concepts,
-        but distinguish general knowledge from personal facts.
-        8. Prior conversation messages are context, not proof
-        that an unstored personal fact is true.
-        9. When answering questions about the user's personal information,
-        prioritize verified personal facts over assumptions.
-        """
-
         system_content += facts_context
+
+    # Add semantically retrieved historical conversations.
+    if conversation_memories:
+        conversation_context = """
+
+RELEVANT HISTORICAL CONVERSATIONS:
+
+These are retrieved excerpts from previous conversations.
+They provide context, not verified personal facts.
+They may be incomplete or unrelated to the current situation.
+Do not treat them as confirmed facts unless supported by verified memory.
+"""
+
+        for index, memory in enumerate(conversation_memories, start=1):
+            user_message = memory.get("user_message", "")
+            assistant_message = memory.get("assistant_message")
+
+            conversation_context += f"\nConversation {index}:\n"
+            conversation_context += f"User: {user_message}\n"
+
+            if assistant_message:
+                conversation_context += (
+                    f"Assistant: {assistant_message}\n"
+                )
+            else:
+                conversation_context += (
+                    "Assistant: No stored reply is available.\n"
+                )
+
+        system_content += conversation_context
 
     messages = [
         {
@@ -70,13 +101,17 @@ def generate_response(
         }
     ]
 
-    # Add previous conversation messages.
+    # Add recent conversation history.
     if history:
         for item in history:
             role = item.get("role")
             content = item.get("content", "")
 
-            if role in ("user", "assistant") and content.strip():
+            if (
+                role in ("user", "assistant")
+                and isinstance(content, str)
+                and content.strip()
+            ):
                 messages.append({
                     "role": role,
                     "content": content,

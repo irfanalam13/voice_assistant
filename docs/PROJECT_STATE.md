@@ -1,0 +1,118 @@
+# Personal AI Assistant — Project State
+
+Last updated: 2026-12-24
+
+## Project goal
+
+Build a personal, Jarvis-style AI assistant from scratch to production readiness.
+
+The assistant should support voice interaction, local LLM responses, persistent personal memory, tool execution, and eventually more advanced agentic workflows.
+
+## Development environment
+
+- OS: Ubuntu 26.04.1 LTS
+- Python: 3.13
+- Dependency manager: uv
+- LLM runtime: Ollama
+- LLM: qwen2.5:1.5b
+- Embeddings: nomic-embed-text
+- Speech-to-text: faster-whisper, Medium model, CPU int8
+- Text-to-speech: piper-tts 1.9.2
+- TTS voice: en_US-lessac-medium
+- Hardware: Intel i5-1235U, CPU inference
+
+## Implemented architecture
+
+### Voice pipeline
+- Microphone audio recording
+- Whisper speech-to-text
+- Intent and request routing
+- Tool execution or LLM response
+- Persistent conversation storage
+- Piper speech generation
+- Speaker playback
+
+### Memory
+- SQLite-based persistent conversations
+- Embedding-based memory retrieval
+- Personal fact storage
+- Automatic fact extraction using LLM and deterministic Python rules
+- Source message IDs associated with saved facts
+
+### Request routing
+- Personal memory retrieval
+- Unknown personal information handling
+- General LLM responses
+- Calculator tool routing
+- Date/time tool routing
+- Incomplete calculation detection
+
+### Tools
+- Calculator
+- Current date/time
+- Tool registry and dispatcher
+- Input validation and error handling
+
+## Important implementation details
+
+- `app/audio/speech_to_text.py`: Whisper transcription.
+- `app/audio/text_to_speech.py`: Piper speech generation and audio playback.
+- `app/tools/intent_router.py`: Intent detection and incomplete calculation detection.
+- `app/tools/calculator.py`: Safe calculator implementation.
+- `app/tools/dispatcher.py`: Tool dispatching.
+- `app/tools/registry.py`: Available tool registration and execution.
+- `app/response_router.py`: Coordinates memory, tools, and LLM responses.
+- `app/memory_retriever.py`: Retrieves relevant personal and general knowledge.
+- `app/llm.py`: Local LLM integration.
+
+Verify actual local files before making architectural changes.
+
+## Verified status — 2026-12-24
+
+- Calculator tests pass.
+- Intent router tests pass.
+- Memory retriever tests pass.
+- Response router tests pass.
+- Tool dispatcher tests pass.
+- Tool registry tests pass.
+- Incomplete calculations are intercepted before tool execution or LLM fallback.
+- Compound incomplete expressions are detected.
+- Piper import migrated to `from piper_tts import PiperVoice`.
+- Piper import verified with DeprecationWarning treated as an error.
+- Full test suite: 100 passed.
+- One successful live voice interaction verified:
+  "Calculate 125 multiplied by 8" → calculator result 1000 → spoken response.
+
+The successful voice interaction is one verified sample, not proof of robust voice recognition in every situation.
+
+## Known limitations and future work
+
+- Improve speech recognition and recording behavior.
+- Add stronger conversation follow-up context.
+- Improve memory retrieval, updates, and conflict handling.
+- Add more useful tools with strict permissions.
+- Add planning and multi-step agent execution.
+- Add logging, observability, and evaluation.
+- Improve error recovery and production reliability.
+- Add a user interface and packaging.
+- Evaluate optional NVIDIA GPU acceleration when suitable hardware is available.
+
+## Development rules
+
+1. Work incrementally.
+2. Write tests before or alongside behavior changes.
+3. Run offline tests before expensive live voice tests.
+4. Do not rerun the voice assistant after every code change.
+5. Investigate root causes before applying patches.
+6. Preserve existing working functionality.
+7. Give exact Ubuntu commands and complete code changes.
+8. Verify results before marking a feature complete.
+9. Update this file after meaningful architectural or milestone changes.
+
+## Current position
+
+The core voice, memory, routing, and basic tool-execution pipeline exists.
+
+The latest verified milestone is 100 passing tests and a successful Piper import migration.
+
+Next development phase: strengthen the agent's conversation context and memory-driven behavior before expanding its tool capabilities.

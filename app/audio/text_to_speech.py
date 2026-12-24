@@ -5,8 +5,7 @@ import wave
 import soundfile as sf
 import sounddevice as sd
 
-from piper import PiperVoice
-
+from piper_tts import PiperVoice
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 

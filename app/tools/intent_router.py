@@ -83,7 +83,7 @@ def _extract_calculation(message: str) -> str | None:
     return normalized.strip()
 
 def detect_incomplete_calculation(message: str) -> str | None:
-    """Detect explicit calculation requests with a missing second operand."""
+    """Detect explicit calculation requests missing their final operand."""
 
     if not isinstance(message, str) or not message.strip():
         return None
@@ -101,42 +101,80 @@ def detect_incomplete_calculation(message: str) -> str | None:
 
     expression = calculation_prefix.group(1).strip()
 
-    # Extract the first numeric operand.
-    number_match = re.match(
+    # Preserve helpful responses for simple natural-language operators.
+    first_number_match = re.match(
         r"^(\d+(?:\.\d+)?)\s*,?\s*(.*)$",
         expression,
     )
 
-    if not number_match:
+    if not first_number_match:
         return None
 
-    first_number = number_match.group(1)
-    remainder = number_match.group(2).strip()
+    first_number = first_number_match.group(1)
+    remainder = first_number_match.group(2).strip()
 
-    clarification_patterns = [
-        (
-            r"^(?:multiplied by|multiply by)\s*$",
-            f"Your calculation is incomplete. What number should I multiply {first_number} by?",
-        ),
-        (
-            r"^divided by\s*$",
-            f"Your calculation is incomplete. What number should I divide {first_number} by?",
-        ),
-        (
-            r"^plus\s*$",
-            f"Your calculation is incomplete. What number should I add to {first_number}?",
-        ),
-        (
-            r"^minus\s*$",
-            f"Your calculation is incomplete. What number should I subtract from {first_number}?",
-        ),
-    ]
+    incomplete_word_operators = {
+        r"(?:multiplied by|multiply by|times)":
+            f"What number should I multiply {first_number} by?",
+        r"divided by":
+            f"What number should I divide {first_number} by?",
+        r"plus":
+            f"What number should I add to {first_number}?",
+        r"minus":
+            f"What number should I subtract from {first_number}?",
+        r"modulo":
+            f"What number should I calculate the remainder with for {first_number}?",
+    }
 
-    for pattern, response in clarification_patterns:
-        if re.fullmatch(pattern, remainder):
-            return response
+    for pattern, question in incomplete_word_operators.items():
+        if re.fullmatch(rf"(?:{pattern})\s*", remainder):
+            return f"Your calculation is incomplete. {question}"
 
-    return None
+    # Detect trailing symbolic operators in simple and compound expressions.
+    # Longer operators must be checked before their shorter counterparts.
+    operator_match = re.search(
+        r"(\*\*|//|[+\-*/%])\s*$",
+        expression,
+    )
+
+    if not operator_match:
+        return None
+
+    operator = operator_match.group(1)
+    preceding_expression = expression[:operator_match.start()].strip()
+
+    # Ensure the expression before the operator contains a numeric operand
+    # and only characters supported by our calculator.
+    if not re.fullmatch(r"[0-9\s().+\-*/%]+", preceding_expression):
+        return None
+
+    
+    if not re.search(r"\d", preceding_expression):
+        return None
+
+    # Preserve the original friendly responses for simple expressions.
+    if re.fullmatch(r"\d+(?:\.\d+)?", preceding_expression):
+        simple_operator_questions = {
+            "*": f"What number should I multiply {first_number} by?",
+            "+": f"What number should I add to {first_number}?",
+            "-": f"What number should I subtract from {first_number}?",
+            "/": f"What number should I divide {first_number} by?",
+            "%": (
+                "What number should I calculate the remainder with "
+                f"for {first_number}?"
+            ),
+        }
+
+        question = simple_operator_questions.get(operator)
+
+        if question:
+            return f"Your calculation is incomplete. {question}"
+
+    # Compound expressions use a generic clarification.
+    return (
+        "Your calculation is incomplete. "
+        f"What number should come after the '{operator}' operator?"
+    )
 
 
 def detect_tool_intent(message: str) -> dict | None:

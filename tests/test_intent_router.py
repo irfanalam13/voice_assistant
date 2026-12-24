@@ -1,7 +1,8 @@
 import pytest
 
-from app.tools.intent_router import detect_tool_intent
+from app.tools.intent_router import detect_tool_intent, detect_incomplete_calculation
 from app.tools import intent_router
+
 
 
 @pytest.mark.parametrize(
@@ -167,3 +168,65 @@ def test_normal_messages_are_not_incomplete_calculations(message):
 
     assert callable(detector)
     assert detector(message) is None
+    
+
+@pytest.mark.parametrize(
+    "message, expected",
+    [
+        (
+            "Calculate 125 *",
+            "Your calculation is incomplete. What number should I multiply 125 by?",
+        ),
+        (
+            "Calculate 125 +",
+            "Your calculation is incomplete. What number should I add to 125?",
+        ),
+        (
+            "Calculate 125 -",
+            "Your calculation is incomplete. What number should I subtract from 125?",
+        ),
+        (
+            "Calculate 125 /",
+            "Your calculation is incomplete. What number should I divide 125 by?",
+        ),
+        (
+            "Calculate 125 %",
+            "Your calculation is incomplete. What number should I calculate the remainder with for 125?",
+        ),
+        (
+            "Calculate 125 times",
+            "Your calculation is incomplete. What number should I multiply 125 by?",
+        ),
+        (
+            "Calculate 125 multiplied by",
+            "Your calculation is incomplete. What number should I multiply 125 by?",
+        ),
+    ],
+)
+def test_detect_incomplete_symbol_and_word_operators(message, expected):
+    assert intent_router.detect_incomplete_calculation(message) == expected
+
+
+@pytest.mark.parametrize(
+    "message, expected",
+    [
+        (
+            "Calculate 125 + 5 *",
+            "Your calculation is incomplete. What number should come after the '*' operator?",
+        ),
+        (
+            "Calculate 125 * 8 +",
+            "Your calculation is incomplete. What number should come after the '+' operator?",
+        ),
+        (
+            "Calculate 125 **",
+            "Your calculation is incomplete. What number should come after the '**' operator?",
+        ),
+        (
+            "Calculate 125 //",
+            "Your calculation is incomplete. What number should come after the '//' operator?",
+        ),
+    ],
+)
+def test_detect_incomplete_compound_calculation(message, expected):
+    assert detect_incomplete_calculation(message) == expected
