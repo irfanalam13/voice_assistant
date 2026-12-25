@@ -1,5 +1,5 @@
-
 import json
+import math
 import os
 
 from urllib.error import HTTPError, URLError
@@ -20,7 +20,7 @@ REQUEST_TIMEOUT = 120
 
 
 def generate_embedding(text: str) -> list[float]:
-    """Generate a semantic embedding using a local Ollama model."""
+    """Generate a validated semantic embedding using local Ollama."""
 
     if not text or not text.strip():
         raise ValueError("Text cannot be empty.")
@@ -41,19 +41,25 @@ def generate_embedding(text: str) -> list[float]:
         with urlopen(request, timeout=REQUEST_TIMEOUT) as response:
             result = json.loads(response.read().decode("utf-8"))
 
-        embeddings = result.get("embeddings", [])
+        embeddings = result.get("embeddings")
 
-        if not embeddings or not embeddings[0]:
-            raise RuntimeError("Ollama returned an empty embedding.")
+        if not isinstance(embeddings, list) or not embeddings:
+            raise RuntimeError("Ollama returned no embeddings.")
 
         vector = embeddings[0]
 
-        if len(vector) != 768:
-            raise RuntimeError(
-                f"Unexpected embedding dimensions: {len(vector)}"
-            )
+        if not isinstance(vector, list) or not vector:
+            raise RuntimeError("Ollama returned an empty or invalid embedding.")
 
-        return vector
+        if any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            for value in vector
+        ):
+            raise RuntimeError("Ollama returned an invalid embedding value.")
+
+        return [float(value) for value in vector]
 
     except HTTPError as error:
         details = error.read().decode("utf-8", errors="replace")
