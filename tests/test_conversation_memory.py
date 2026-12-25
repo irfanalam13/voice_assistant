@@ -34,7 +34,14 @@ def memory_db(tmp_path, monkeypatch):
     return db_path
 
 
-def add_message(db_path, role, content, vector=None, model=None):
+def add_message(
+    db_path,
+    role,
+    content,
+    vector=None,
+    model=None,
+    conversation_id=memory.DEFAULT_CONVERSATION_ID,
+):
     with sqlite3.connect(db_path) as connection:
         cursor = connection.execute(
             """
@@ -44,7 +51,7 @@ def add_message(db_path, role, content, vector=None, model=None):
             VALUES (?, ?, ?, ?)
             """,
             (
-                memory.DEFAULT_CONVERSATION_ID,
+                conversation_id,
                 role,
                 content,
                 "2026-12-24T00:00:00+00:00",
@@ -563,3 +570,230 @@ def test_migration_failure_rolls_back_all_changes(tmp_path, monkeypatch):
         assert connection.execute(
             "SELECT role, content FROM conversations"
         ).fetchall() == [("user", "rollback me")]
+
+
+def test_create_and_list_conversations_with_pagination(memory_db):
+    first = memory.create_conversation("  First chat  ")
+    second = memory.create_conversation()
+
+    assert first["title"] == "First chat"
+    assert second["title"] == memory.NEW_CONVERSATION_TITLE
+    assert memory.get_conversation(first["id"]) == first
+    assert memory.list_conversations(limit=1)[0]["id"] == second["id"]
+    assert memory.list_conversations(limit=1, offset=1)[0]["id"] == first["id"]
+
+
+def test_rename_conversation_updates_title(memory_db):
+    conversation = memory.create_conversation("Old title")
+
+    renamed = memory.rename_conversation(
+        conversation["id"],
+        "  New title  ",
+    )
+
+    assert renamed["title"] == "New title"
+    assert renamed["updated_at"] >= conversation["updated_at"]
+    assert memory.rename_conversation(999, "Missing") is None
+
+
+def test_conversation_creation_and_rename_reject_empty_titles(memory_db):
+    for title in ("", "   ", 123):
+        with pytest.raises(ValueError, match="title cannot be empty"):
+            memory.create_conversation(title)
+        with pytest.raises(ValueError, match="title cannot be empty"):
+            memory.rename_conversation(
+                memory.DEFAULT_CONVERSATION_ID,
+                title,
+            )
+
+
+@pytest.mark.parametrize("conversation_id", [0, -1, True, "1", None])
+def test_conversation_operations_reject_invalid_ids(
+    memory_db, conversation_id
+):
+    with pytest.raises(ValueError, match="positive integer"):
+        memory.get_conversation(conversation_id)
+    with pytest.raises(ValueError, match="positive integer"):
+        memory.rename_conversation(conversation_id, "Valid title")
+    with pytest.raises(ValueError, match="positive integer"):
+        memory.delete_conversation(conversation_id)
+    with pytest.raises(ValueError, match="positive integer"):
+        memory.get_recent_messages(conversation_id=conversation_id)
+    with pytest.raises(ValueError, match="positive integer"):
+        memory.get_total_messages(conversation_id)
+    with pytest.raises(ValueError, match="positive integer"):
+        memory.save_message("user", "Hi", conversation_id)
+
+
+def test_delete_conversation_protects_default(memory_db):
+    with pytest.raises(ValueError, match="default conversation"):
+        memory.delete_conversation(memory.DEFAULT_CONVERSATION_ID)
+
+    assert memory.get_conversation(memory.DEFAULT_CONVERSATION_ID) is not None
+    assert memory.delete_conversation(999) is False
+
+
+def test_saving_messages_isolates_recent_history_and_updates_activity(
+    memory_db, monkeypatch
+):
+    monkeypatch.setattr(memory, "generate_embedding", lambda _: [1.0, 0.0])
+    conversation = memory.create_conversation("Separate history")
+
+    with sqlite3.connect(memory_db) as connection:
+        connection.execute(
+            "UPDATE conversations SET updated_at = ? WHERE id = ?",
+            ("2000-01-01T00:00:00+00:00", conversation["id"]),
+        )
+
+    default_id = memory.save_message("user", "Default message")
+    session_id = memory.save_message(
+        "user",
+        "Session message",
+        conversation["id"],
+    )
+
+    assert default_id != session_id
+    assert memory.get_recent_messages()[-1]["content"] == "Default message"
+    history = memory.get_recent_messages(
+        conversation_id=conversation["id"]
+    )
+    assert len(history) == 1
+    assert history[0]["role"] == "user"
+    assert history[0]["content"] == "Session message"
+    updated = memory.get_conversation(conversation["id"])
+    assert updated["updated_at"] > "2000-01-01T00:00:00+00:00"
+
+
+def test_message_saving_rejects_empty_content_and_unknown_conversation(
+    memory_db,
+):
+    for content in ("", "   ", None, 123):
+        with pytest.raises(ValueError, match="Message cannot be empty"):
+            memory.save_message("user", content)
+
+    with pytest.raises(ValueError, match="does not exist"):
+        memory.save_message("user", "Hello", 999)
+
+
+def test_message_counts_are_scoped_to_conversation(memory_db):
+    conversation = memory.create_conversation("Count separately")
+
+    memory.save_message("user", "Default")
+    memory.save_message("user", "Session user", conversation["id"])
+    memory.save_message("assistant", "Session assistant", conversation["id"])
+
+    assert memory.get_total_messages() == 1
+    assert memory.get_total_messages(conversation["id"]) == 2
+
+
+def test_deleting_conversation_cascades_messages_embeddings_and_nulls_facts(
+    memory_db, monkeypatch
+):
+    monkeypatch.setattr(memory, "generate_embedding", lambda _: [1.0])
+    conversation = memory.create_conversation("Delete safely")
+    message_id = memory.save_message(
+        "user",
+        "Source for fact",
+        conversation["id"],
+    )
+    memory.save_fact(
+        "profile",
+        "deletion_test_fact",
+        "preserve this fact",
+        source_message_id=message_id,
+    )
+
+    assert memory.delete_conversation(conversation["id"]) is True
+
+    with sqlite3.connect(memory_db) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM messages WHERE conversation_id = ?",
+            (conversation["id"],),
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT COUNT(*) FROM embeddings WHERE message_id = ?",
+            (message_id,),
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT fact_value, source_message_id FROM facts "
+            "WHERE fact_key = ?",
+            ("deletion_test_fact",),
+        ).fetchone() == ("preserve this fact", None)
+        assert connection.execute(
+            "PRAGMA foreign_key_check"
+        ).fetchall() == []
+
+
+def test_semantic_pairing_never_crosses_conversation_boundaries(
+    memory_db, monkeypatch
+):
+    first = memory.create_conversation("First")
+    second = memory.create_conversation("Second")
+
+    user_id = add_message(
+        memory_db,
+        "user",
+        "Find a recipe",
+        [1.0, 0.0],
+        conversation_id=first["id"],
+    )
+    add_message(
+        memory_db,
+        "assistant",
+        "Reply from a different session",
+        conversation_id=second["id"],
+    )
+
+    monkeypatch.setattr(
+        memory, "generate_embedding", lambda _: [1.0, 0.0]
+    )
+
+    all_results = memory.search_conversation_pairs("recipe")
+    first_result = next(item for item in all_results if item["id"] == user_id)
+    assert first_result["conversation_id"] == first["id"]
+    assert first_result["assistant_message"] is None
+
+    first_only = memory.search_conversation_pairs(
+        "recipe",
+        conversation_id=first["id"],
+    )
+    assert len(first_only) == 1
+    assert first_only[0]["assistant_message"] is None
+
+
+def test_semantic_search_defaults_to_all_conversations_and_can_be_scoped(
+    memory_db, monkeypatch
+):
+    first = memory.create_conversation("Semantic first")
+    second = memory.create_conversation("Semantic second")
+    add_message(
+        memory_db,
+        "user",
+        "Question one",
+        [1.0, 0.0],
+        conversation_id=first["id"],
+    )
+    add_message(
+        memory_db,
+        "user",
+        "Question two",
+        [1.0, 0.0],
+        conversation_id=second["id"],
+    )
+    monkeypatch.setattr(
+        memory, "generate_embedding", lambda _: [1.0, 0.0]
+    )
+
+    all_results = memory.search_memories("Question")
+    scoped_results = memory.search_memories(
+        "Question",
+        conversation_id=first["id"],
+    )
+
+    assert {result["conversation_id"] for result in all_results} == {
+        first["id"],
+        second["id"],
+    }
+    assert {result["conversation_id"] for result in scoped_results} == {
+        first["id"],
+    }

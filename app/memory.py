@@ -12,6 +12,7 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 DATABASE_PATH = BASE_DIR / "data" / "jarvis_memory.db"
 DEFAULT_CONVERSATION_ID = 1
 DEFAULT_CONVERSATION_TITLE = "Imported History"
+NEW_CONVERSATION_TITLE = "New Conversation"
 
 
 def get_connection():
@@ -238,13 +239,148 @@ def initialize_memory() -> None:
     print(f"Memory database ready: {DATABASE_PATH}")
 
 
-def save_message(role: str, content: str):
+def _validate_conversation_id(conversation_id: int) -> None:
+    if (
+        not isinstance(conversation_id, int)
+        or isinstance(conversation_id, bool)
+        or conversation_id <= 0
+    ):
+        raise ValueError("Conversation ID must be a positive integer.")
+
+
+def _validate_pagination(limit: int, offset: int = 0) -> None:
+    if not isinstance(limit, int) or isinstance(limit, bool):
+        raise ValueError("Limit must be a positive integer.")
+    if limit <= 0:
+        raise ValueError("Limit must be greater than zero.")
+    if (
+        not isinstance(offset, int)
+        or isinstance(offset, bool)
+        or offset < 0
+    ):
+        raise ValueError("Offset must be a non-negative integer.")
+
+
+def _validate_title(title: str) -> str:
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError("Conversation title cannot be empty.")
+    return title.strip()
+
+
+def create_conversation(title: str | None = None) -> dict:
+    """Create a conversation, using a generated title when omitted."""
+
+    if title is None:
+        title = NEW_CONVERSATION_TITLE
+    else:
+        title = _validate_title(title)
+
+    initialize_memory()
+    now = datetime.now(timezone.utc).isoformat()
+    with get_connection() as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO conversations (title, created_at, updated_at)
+            VALUES (?, ?, ?)
+            """,
+            (title, now, now),
+        )
+        conversation_id = cursor.lastrowid
+        row = connection.execute(
+            "SELECT * FROM conversations WHERE id = ?",
+            (conversation_id,),
+        ).fetchone()
+
+    return dict(row)
+
+
+def list_conversations(limit: int = 50, offset: int = 0) -> list[dict]:
+    """List conversations, most recently active first."""
+
+    _validate_pagination(limit, offset)
+    initialize_memory()
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT *
+            FROM conversations
+            ORDER BY updated_at DESC, id DESC
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_conversation(conversation_id: int) -> dict | None:
+    """Retrieve one conversation by ID."""
+
+    _validate_conversation_id(conversation_id)
+    initialize_memory()
+    with get_connection() as connection:
+        row = connection.execute(
+            "SELECT * FROM conversations WHERE id = ?",
+            (conversation_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def rename_conversation(
+    conversation_id: int,
+    title: str,
+) -> dict | None:
+    """Rename a conversation and update its activity timestamp."""
+
+    _validate_conversation_id(conversation_id)
+    title = _validate_title(title)
+    initialize_memory()
+    updated_at = datetime.now(timezone.utc).isoformat()
+    with get_connection() as connection:
+        cursor = connection.execute(
+            """
+            UPDATE conversations
+            SET title = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (title, updated_at, conversation_id),
+        )
+        if cursor.rowcount == 0:
+            return None
+        row = connection.execute(
+            "SELECT * FROM conversations WHERE id = ?",
+            (conversation_id,),
+        ).fetchone()
+    return dict(row)
+
+
+def delete_conversation(conversation_id: int) -> bool:
+    """Delete a conversation and its messages, protecting the default."""
+
+    _validate_conversation_id(conversation_id)
+    if conversation_id == DEFAULT_CONVERSATION_ID:
+        raise ValueError("The default conversation cannot be deleted.")
+
+    initialize_memory()
+    with get_connection() as connection:
+        cursor = connection.execute(
+            "DELETE FROM conversations WHERE id = ?",
+            (conversation_id,),
+        )
+    return cursor.rowcount > 0
+
+
+def save_message(
+    role: str,
+    content: str,
+    conversation_id: int = DEFAULT_CONVERSATION_ID,
+):
     """Save a message and generate its embedding."""
 
+    _validate_conversation_id(conversation_id)
     if role not in ("user", "assistant"):
         raise ValueError("Invalid message role.")
 
-    if not content or not content.strip():
+    if not isinstance(content, str) or not content.strip():
         raise ValueError("Message cannot be empty.")
 
     initialize_memory()
@@ -252,8 +388,14 @@ def save_message(role: str, content: str):
     created_at = datetime.now(timezone.utc).isoformat()
     content = content.strip()
 
-    # Save to the backward-compatible default conversation.
     with get_connection() as connection:
+        exists = connection.execute(
+            "SELECT 1 FROM conversations WHERE id = ?",
+            (conversation_id,),
+        ).fetchone()
+        if not exists:
+            raise ValueError("Conversation does not exist.")
+
         cursor = connection.execute(
             """
             INSERT INTO messages (
@@ -262,14 +404,17 @@ def save_message(role: str, content: str):
             VALUES (?, ?, ?, ?)
             """,
             (
-                DEFAULT_CONVERSATION_ID,
+                conversation_id,
                 role,
                 content,
                 created_at,
             ),
         )
-
         message_id = cursor.lastrowid
+        connection.execute(
+            "UPDATE conversations SET updated_at = ? WHERE id = ?",
+            (created_at, conversation_id),
+        )
 
     # Generate the embedding separately.
     # If embedding generation fails, the original message remains saved.
@@ -279,9 +424,13 @@ def save_message(role: str, content: str):
         with get_connection() as connection:
             connection.execute(
                 """
-                INSERT OR REPLACE INTO embeddings
+                INSERT INTO embeddings
                 (message_id, vector, model, created_at)
                 VALUES (?, ?, ?, ?)
+                ON CONFLICT(message_id) DO UPDATE SET
+                    vector = excluded.vector,
+                    model = excluded.model,
+                    created_at = excluded.created_at
                 """,
                 (
                     message_id,
@@ -299,11 +448,15 @@ def save_message(role: str, content: str):
     return message_id
 
 
-def get_recent_messages(limit: int = 20) -> list[dict]:
+def get_recent_messages(
+    limit: int = 20,
+    conversation_id: int = DEFAULT_CONVERSATION_ID,
+) -> list[dict]:
     """Retrieve recent messages in chronological order."""
 
-    if limit < 1:
-        raise ValueError("Limit must be greater than zero.")
+    _validate_pagination(limit)
+    _validate_conversation_id(conversation_id)
+    initialize_memory()
 
     with get_connection() as connection:
         rows = connection.execute(
@@ -314,22 +467,26 @@ def get_recent_messages(limit: int = 20) -> list[dict]:
             ORDER BY id DESC
             LIMIT ?
             """,
-            (DEFAULT_CONVERSATION_ID, limit),
+            (conversation_id, limit),
         ).fetchall()
 
     return [dict(row) for row in reversed(rows)]
 
 
-def get_total_messages() -> int:
-    """Return the total number of stored messages."""
+def get_total_messages(
+    conversation_id: int = DEFAULT_CONVERSATION_ID,
+) -> int:
+    """Return the number of messages in one conversation."""
 
+    _validate_conversation_id(conversation_id)
+    initialize_memory()
     with get_connection() as connection:
         result = connection.execute(
             """
             SELECT COUNT(*) FROM messages
             WHERE conversation_id = ?
             """,
-            (DEFAULT_CONVERSATION_ID,),
+            (conversation_id,),
         ).fetchone()
 
     return result[0]
@@ -432,26 +589,30 @@ def cosine_similarity(
 def search_memories(
     query: str,
     limit: int = 5,
+    conversation_id: int | None = None,
 ) -> list[dict]:
-    """Find previous conversations with similar semantic meaning."""
+    """Search all conversations, or limit semantic results to one session."""
 
     if not query or not query.strip():
         raise ValueError("Search query cannot be empty.")
 
-    if limit < 1:
-        raise ValueError("Limit must be greater than zero.")
+    _validate_pagination(limit)
+    if conversation_id is not None:
+        _validate_conversation_id(conversation_id)
 
     query_vector = generate_embedding(query)
     initialize_memory()
 
     with get_connection() as connection:
         rows = connection.execute("""
-            SELECT m.id, m.role, m.content, m.created_at, e.vector
+            SELECT
+                m.id, m.conversation_id, m.role, m.content,
+                m.created_at, e.vector
             FROM messages m
             JOIN embeddings e ON m.id = e.message_id
-            WHERE m.conversation_id = ?
+            WHERE (? IS NULL OR m.conversation_id = ?)
               AND m.role = 'user'
-        """, (DEFAULT_CONVERSATION_ID,)).fetchall()
+        """, (conversation_id, conversation_id)).fetchall()
 
     results = []
 
@@ -465,6 +626,7 @@ def search_memories(
 
         results.append({
             "id": row["id"],
+            "conversation_id": row["conversation_id"],
             "role": row["role"],
             "content": row["content"],
             "created_at": row["created_at"],
@@ -561,19 +723,21 @@ def search_conversation_pairs(
     query: str,
     limit: int = 5,
     exclude_message_id: int | None = None,
+    conversation_id: int | None = None,
 ) -> list[dict]:
     """
     Retrieve semantically relevant user messages with their corresponding
-    assistant replies.
+    assistant replies. Searches all conversations unless one is specified.
 
     An assistant reply belongs to a user message only when no newer user
-    message appears between them.
+    message appears between them in that same conversation.
     """
     if not isinstance(query, str) or not query.strip():
         raise ValueError("Search query cannot be empty")
 
-    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
-        raise ValueError("Limit must be greater than zero")
+    _validate_pagination(limit)
+    if conversation_id is not None:
+        _validate_conversation_id(conversation_id)
 
     query_vector = generate_embedding(query.strip())
     initialize_memory()
@@ -585,6 +749,7 @@ def search_conversation_pairs(
             """                
             SELECT
                 user_msg.id,
+                user_msg.conversation_id,
                 user_msg.content AS user_message,
                 user_msg.created_at,
                 embeddings.vector AS vector,
@@ -593,13 +758,15 @@ def search_conversation_pairs(
                     SELECT assistant_msg.content
                     FROM messages AS assistant_msg
                     WHERE assistant_msg.role = 'assistant'
-                      AND assistant_msg.conversation_id = ?
+                      AND assistant_msg.conversation_id =
+                          user_msg.conversation_id
                       AND assistant_msg.id > user_msg.id
                       AND NOT EXISTS (
                           SELECT 1
                           FROM messages AS next_user
                           WHERE next_user.role = 'user'
-                            AND next_user.conversation_id = ?
+                            AND next_user.conversation_id =
+                                user_msg.conversation_id
                             AND next_user.id > user_msg.id
                             AND next_user.id < assistant_msg.id
                       )
@@ -612,15 +779,14 @@ def search_conversation_pairs(
             INNER JOIN embeddings
                 ON embeddings.message_id = user_msg.id
 
-            WHERE user_msg.conversation_id = ?
+            WHERE (? IS NULL OR user_msg.conversation_id = ?)
               AND user_msg.role = 'user'
               AND (? IS NULL OR user_msg.id != ?)
               AND embeddings.model = ?
             """,
             (
-                DEFAULT_CONVERSATION_ID,
-                DEFAULT_CONVERSATION_ID,
-                DEFAULT_CONVERSATION_ID,
+                conversation_id,
+                conversation_id,
                 exclude_message_id,
                 exclude_message_id,
                 EMBEDDING_MODEL,
@@ -640,6 +806,7 @@ def search_conversation_pairs(
 
             results.append({
                 "id": row["id"],
+                "conversation_id": row["conversation_id"],
                 "user_message": row["user_message"],
                 "assistant_message": row["assistant_message"],
                 "created_at": row["created_at"],
