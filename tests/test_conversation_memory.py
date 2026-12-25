@@ -30,6 +30,7 @@ def memory_db(tmp_path, monkeypatch):
             )
         """)
 
+    memory.initialize_memory()
     return db_path
 
 
@@ -37,10 +38,17 @@ def add_message(db_path, role, content, vector=None, model=None):
     with sqlite3.connect(db_path) as connection:
         cursor = connection.execute(
             """
-            INSERT INTO conversations (role, content, created_at)
-            VALUES (?, ?, ?)
+            INSERT INTO messages (
+                conversation_id, role, content, created_at
+            )
+            VALUES (?, ?, ?, ?)
             """,
-            (role, content, "2026-12-24T00:00:00+00:00"),
+            (
+                memory.DEFAULT_CONVERSATION_ID,
+                role,
+                content,
+                "2026-12-24T00:00:00+00:00",
+            ),
         )
         message_id = cursor.lastrowid
 
@@ -48,7 +56,7 @@ def add_message(db_path, role, content, vector=None, model=None):
             connection.execute(
                 """
                 INSERT INTO embeddings
-                (conversation_id, vector, model, created_at)
+                (message_id, vector, model, created_at)
                 VALUES (?, ?, ?, ?)
                 """,
                 (
@@ -180,7 +188,7 @@ def test_index_missing_embeddings_reindexes_outdated_models(
 
     with sqlite3.connect(memory_db) as connection:
         row = connection.execute(
-            "SELECT vector, model FROM embeddings WHERE conversation_id = ?",
+            "SELECT vector, model FROM embeddings WHERE message_id = ?",
             (message_id,),
         ).fetchone()
 
@@ -200,7 +208,7 @@ def test_save_message_uses_configured_embedding_model(
 
     with sqlite3.connect(memory_db) as connection:
         row = connection.execute(
-            "SELECT vector, model FROM embeddings WHERE conversation_id = ?",
+            "SELECT vector, model FROM embeddings WHERE message_id = ?",
             (message_id,),
         ).fetchone()
 
@@ -252,3 +260,306 @@ def test_cosine_similarity_rejects_empty_vectors():
 def test_cosine_similarity_rejects_non_finite_values():
     with pytest.raises(ValueError, match="finite numbers"):
         memory.cosine_similarity([1.0, float("nan")], [1.0, 2.0])
+
+
+def test_fresh_database_initializes_target_schema(tmp_path, monkeypatch):
+    db_path = tmp_path / "fresh.db"
+    monkeypatch.setattr(memory, "DATABASE_PATH", db_path)
+
+    memory.initialize_memory()
+
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        tables = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+        assert {"conversations", "messages", "embeddings", "facts"} <= tables
+        assert connection.execute(
+            "SELECT id, title FROM conversations"
+        ).fetchall() == [
+            (memory.DEFAULT_CONVERSATION_ID, memory.DEFAULT_CONVERSATION_TITLE)
+        ]
+        assert connection.execute(
+            "PRAGMA foreign_key_check"
+        ).fetchall() == []
+        assert connection.execute(
+            "PRAGMA integrity_check"
+        ).fetchone()[0] == "ok"
+
+
+def test_legacy_database_preserves_ids_data_and_relationships(
+    tmp_path, monkeypatch
+):
+    db_path = tmp_path / "legacy.db"
+    monkeypatch.setattr(memory, "DATABASE_PATH", db_path)
+
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("""
+            CREATE TABLE conversations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE embeddings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id INTEGER NOT NULL UNIQUE,
+                vector TEXT NOT NULL,
+                model TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (conversation_id)
+                    REFERENCES conversations(id) ON DELETE CASCADE
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE facts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL,
+                fact_key TEXT NOT NULL UNIQUE,
+                fact_value TEXT NOT NULL,
+                source_message_id INTEGER,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (source_message_id)
+                    REFERENCES conversations(id) ON DELETE SET NULL
+            )
+        """)
+        connection.execute(
+            """
+            INSERT INTO conversations (
+                id, role, content, created_at
+            )
+            VALUES
+                (7, 'user', 'My project is Jarvis', '2026-01-01T01:00:00+00:00'),
+                (12, 'assistant', 'Noted', '2026-01-01T01:01:00+00:00')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO embeddings (
+                id, conversation_id, vector, model, created_at
+            )
+            VALUES
+                (3, 7, '[1.0, 0.0]', 'nomic-test', '2026-01-01T01:00:00+00:00'),
+                (9, 12, '[0.0, 1.0]', 'nomic-test', '2026-01-01T01:01:00+00:00')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO facts (
+                id, category, fact_key, fact_value,
+                source_message_id, updated_at
+            )
+            VALUES (
+                5, 'project', 'current_project', 'Jarvis',
+                7, '2026-01-01T01:02:00+00:00'
+            )
+            """
+        )
+
+    memory.initialize_memory()
+
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        messages = connection.execute(
+            "SELECT id, conversation_id, role, content, created_at "
+            "FROM messages ORDER BY id"
+        ).fetchall()
+        assert messages == [
+            (
+                7,
+                memory.DEFAULT_CONVERSATION_ID,
+                "user",
+                "My project is Jarvis",
+                "2026-01-01T01:00:00+00:00",
+            ),
+            (
+                12,
+                memory.DEFAULT_CONVERSATION_ID,
+                "assistant",
+                "Noted",
+                "2026-01-01T01:01:00+00:00",
+            ),
+        ]
+        assert connection.execute(
+            "SELECT id, message_id, vector, model, created_at "
+            "FROM embeddings ORDER BY id"
+        ).fetchall() == [
+            (
+                3,
+                7,
+                "[1.0, 0.0]",
+                "nomic-test",
+                "2026-01-01T01:00:00+00:00",
+            ),
+            (
+                9,
+                12,
+                "[0.0, 1.0]",
+                "nomic-test",
+                "2026-01-01T01:01:00+00:00",
+            ),
+        ]
+        assert connection.execute(
+            "SELECT id, category, fact_key, fact_value, "
+            "source_message_id, updated_at FROM facts"
+        ).fetchall() == [
+            (
+                5,
+                "project",
+                "current_project",
+                "Jarvis",
+                7,
+                "2026-01-01T01:02:00+00:00",
+            )
+        ]
+        assert connection.execute(
+            "PRAGMA foreign_key_check"
+        ).fetchall() == []
+        assert connection.execute(
+            "PRAGMA integrity_check"
+        ).fetchone()[0] == "ok"
+
+
+def test_migration_is_idempotent_and_preserves_tasks(tmp_path, monkeypatch):
+    db_path = tmp_path / "repeat.db"
+    monkeypatch.setattr(memory, "DATABASE_PATH", db_path)
+
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("""
+            CREATE TABLE conversations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE embeddings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id INTEGER NOT NULL UNIQUE,
+                vector TEXT NOT NULL,
+                model TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE facts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL,
+                fact_key TEXT NOT NULL UNIQUE,
+                fact_value TEXT NOT NULL,
+                source_message_id INTEGER,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL,
+                priority TEXT NOT NULL,
+                due_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                completed_at TEXT
+            )
+        """)
+        connection.execute(
+            """
+            INSERT INTO conversations (
+                id, role, content, created_at
+            )
+            VALUES (4, 'user', 'Keep me', '2026-02-01T00:00:00+00:00')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO embeddings (
+                id, conversation_id, vector, model, created_at
+            )
+            VALUES (
+                6, 4, '[1.0]', 'test-model', '2026-02-01T00:00:00+00:00'
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO tasks (
+                id, title, description, status, priority,
+                due_at, created_at, updated_at, completed_at
+            )
+            VALUES (
+                8, 'Preserve task', 'unchanged', 'pending', 'high',
+                NULL, '2026-02-01T00:00:00+00:00',
+                '2026-02-01T00:00:00+00:00', NULL
+            )
+            """
+        )
+
+    memory.initialize_memory()
+    memory.initialize_memory()
+
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        assert connection.execute(
+            "SELECT COUNT(*) FROM messages"
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT COUNT(*) FROM embeddings"
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT id, title, description, status, priority "
+            "FROM tasks"
+        ).fetchall() == [(8, "Preserve task", "unchanged", "pending", "high")]
+        assert connection.execute(
+            "PRAGMA foreign_key_check"
+        ).fetchall() == []
+
+
+def test_migration_failure_rolls_back_all_changes(tmp_path, monkeypatch):
+    db_path = tmp_path / "rollback.db"
+    monkeypatch.setattr(memory, "DATABASE_PATH", db_path)
+
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("""
+            CREATE TABLE conversations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        connection.execute(
+            """
+            INSERT INTO conversations (role, content, created_at)
+            VALUES ('user', 'rollback me', '2026-03-01T00:00:00+00:00')
+            """
+        )
+
+    def fail_copy(connection):
+        raise sqlite3.OperationalError("injected migration failure")
+
+    monkeypatch.setattr(memory, "_copy_legacy_messages", fail_copy)
+
+    with pytest.raises(sqlite3.OperationalError, match="injected"):
+        memory.initialize_memory()
+
+    with sqlite3.connect(db_path) as connection:
+        tables = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+        assert "conversations" in tables
+        assert "messages" not in tables
+        assert "legacy_conversations" not in tables
+        assert connection.execute(
+            "SELECT role, content FROM conversations"
+        ).fetchall() == [("user", "rollback me")]

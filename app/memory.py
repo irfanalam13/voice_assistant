@@ -10,6 +10,8 @@ from app.embeddings import EMBEDDING_MODEL, generate_embedding
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 DATABASE_PATH = BASE_DIR / "data" / "jarvis_memory.db"
+DEFAULT_CONVERSATION_ID = 1
+DEFAULT_CONVERSATION_TITLE = "Imported History"
 
 
 def get_connection():
@@ -24,44 +26,214 @@ def get_connection():
     return connection
 
 
-def initialize_memory():
-    """Initialize conversation and embedding tables."""
+def _table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
+    return {
+        row[1]
+        for row in connection.execute(
+            f'PRAGMA table_info("{table}")'
+        ).fetchall()
+    }
+
+
+def _table_exists(connection: sqlite3.Connection, table: str) -> bool:
+    row = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (table,),
+    ).fetchone()
+    return row is not None
+
+
+def _create_target_schema(connection: sqlite3.Connection) -> None:
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS conversations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (conversation_id)
+                REFERENCES conversations(id) ON DELETE CASCADE
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS embeddings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            message_id INTEGER NOT NULL UNIQUE,
+            vector TEXT NOT NULL,
+            model TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (message_id)
+                REFERENCES messages(id) ON DELETE CASCADE
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS facts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            category TEXT NOT NULL,
+            fact_key TEXT NOT NULL UNIQUE,
+            fact_value TEXT NOT NULL,
+            source_message_id INTEGER,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (source_message_id)
+                REFERENCES messages(id) ON DELETE SET NULL
+        )
+    """)
+
+
+def _ensure_default_conversation(connection: sqlite3.Connection) -> None:
+    row = connection.execute(
+        "SELECT id FROM conversations WHERE id = ?",
+        (DEFAULT_CONVERSATION_ID,),
+    ).fetchone()
+    if row:
+        return
+
+    now = datetime.now(timezone.utc).isoformat()
+    connection.execute(
+        """
+        INSERT INTO conversations (
+            id, title, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?)
+        """,
+        (DEFAULT_CONVERSATION_ID, DEFAULT_CONVERSATION_TITLE, now, now),
+    )
+
+
+def _copy_legacy_messages(connection: sqlite3.Connection) -> None:
+    boundary = connection.execute(
+        "SELECT MIN(created_at), MAX(created_at) FROM legacy_conversations"
+    ).fetchone()
+    created_at = boundary[0] or datetime.now(timezone.utc).isoformat()
+    updated_at = boundary[1] or created_at
+
+    connection.execute(
+        """
+        INSERT INTO conversations (
+            id, title, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?)
+        """,
+        (
+            DEFAULT_CONVERSATION_ID,
+            DEFAULT_CONVERSATION_TITLE,
+            created_at,
+            updated_at,
+        ),
+    )
+    connection.execute("""
+        INSERT INTO messages (
+            id, conversation_id, role, content, created_at
+        )
+        SELECT
+            id,
+            ?,
+            role,
+            content,
+            created_at
+        FROM legacy_conversations
+        ORDER BY id
+    """, (DEFAULT_CONVERSATION_ID,))
+
+
+def _copy_legacy_embeddings(connection: sqlite3.Connection) -> None:
+    if _table_exists(connection, "legacy_embeddings"):
+        connection.execute("""
+            INSERT INTO embeddings (
+                id, message_id, vector, model, created_at
+            )
+            SELECT id, conversation_id, vector, model, created_at
+            FROM legacy_embeddings
+            ORDER BY id
+        """)
+
+
+def _copy_legacy_facts(connection: sqlite3.Connection) -> None:
+    if _table_exists(connection, "legacy_facts"):
+        connection.execute("""
+            INSERT INTO facts (
+                id, category, fact_key, fact_value,
+                source_message_id, updated_at
+            )
+            SELECT
+                id, category, fact_key, fact_value,
+                source_message_id, updated_at
+            FROM legacy_facts
+            ORDER BY id
+        """)
+
+
+def _migrate_legacy_schema(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        "ALTER TABLE conversations RENAME TO legacy_conversations"
+    )
+    if _table_exists(connection, "embeddings"):
+        connection.execute(
+            "ALTER TABLE embeddings RENAME TO legacy_embeddings"
+        )
+    if _table_exists(connection, "facts"):
+        connection.execute("ALTER TABLE facts RENAME TO legacy_facts")
+
+    _create_target_schema(connection)
+    _copy_legacy_messages(connection)
+    _copy_legacy_embeddings(connection)
+    _copy_legacy_facts(connection)
+
+    if _table_exists(connection, "legacy_embeddings"):
+        connection.execute("DROP TABLE legacy_embeddings")
+    if _table_exists(connection, "legacy_facts"):
+        connection.execute("DROP TABLE legacy_facts")
+    connection.execute("DROP TABLE legacy_conversations")
+
+
+def _verify_database_integrity(connection: sqlite3.Connection) -> None:
+    foreign_key_errors = connection.execute(
+        "PRAGMA foreign_key_check"
+    ).fetchall()
+    if foreign_key_errors:
+        raise sqlite3.IntegrityError(
+            "Foreign-key check failed during memory migration."
+        )
+
+    integrity = connection.execute("PRAGMA integrity_check").fetchone()
+    if not integrity or integrity[0] != "ok":
+        raise sqlite3.IntegrityError(
+            "SQLite integrity check failed during memory migration."
+        )
+
+
+def initialize_memory() -> None:
+    """Initialize or safely migrate the memory schema."""
 
     with get_connection() as connection:
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS conversations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                role TEXT NOT NULL
-                    CHECK(role IN ('user', 'assistant')),
-                content TEXT NOT NULL,
-                created_at TEXT NOT NULL
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            legacy = (
+                _table_exists(connection, "conversations")
+                and "role" in _table_columns(
+                    connection, "conversations"
+                )
             )
-        """)
 
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS embeddings (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                conversation_id INTEGER NOT NULL UNIQUE,
-                vector TEXT NOT NULL,
-                model TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY (conversation_id)
-                    REFERENCES conversations(id)
-                    ON DELETE CASCADE
-            )
-        """)
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS facts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                category TEXT NOT NULL,
-                fact_key TEXT NOT NULL UNIQUE,
-                fact_value TEXT NOT NULL,
-                source_message_id INTEGER,
-                updated_at TEXT NOT NULL,
-                FOREIGN KEY (source_message_id)
-                    REFERENCES conversations(id) ON DELETE SET NULL
-            )
-        """)
+            if legacy:
+                _migrate_legacy_schema(connection)
+            else:
+                _create_target_schema(connection)
+
+            _ensure_default_conversation(connection)
+            _verify_database_integrity(connection)
+            connection.execute("COMMIT")
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
 
     print(f"Memory database ready: {DATABASE_PATH}")
 
@@ -80,14 +252,21 @@ def save_message(role: str, content: str):
     created_at = datetime.now(timezone.utc).isoformat()
     content = content.strip()
 
-    # Save the original conversation first.
+    # Save to the backward-compatible default conversation.
     with get_connection() as connection:
         cursor = connection.execute(
             """
-            INSERT INTO conversations (role, content, created_at)
-            VALUES (?, ?, ?)
+            INSERT INTO messages (
+                conversation_id, role, content, created_at
+            )
+            VALUES (?, ?, ?, ?)
             """,
-            (role, content, created_at),
+            (
+                DEFAULT_CONVERSATION_ID,
+                role,
+                content,
+                created_at,
+            ),
         )
 
         message_id = cursor.lastrowid
@@ -101,7 +280,7 @@ def save_message(role: str, content: str):
             connection.execute(
                 """
                 INSERT OR REPLACE INTO embeddings
-                (conversation_id, vector, model, created_at)
+                (message_id, vector, model, created_at)
                 VALUES (?, ?, ?, ?)
                 """,
                 (
@@ -130,11 +309,12 @@ def get_recent_messages(limit: int = 20) -> list[dict]:
         rows = connection.execute(
             """
             SELECT role, content, created_at
-            FROM conversations
+            FROM messages
+            WHERE conversation_id = ?
             ORDER BY id DESC
             LIMIT ?
             """,
-            (limit,),
+            (DEFAULT_CONVERSATION_ID, limit),
         ).fetchall()
 
     return [dict(row) for row in reversed(rows)]
@@ -145,7 +325,11 @@ def get_total_messages() -> int:
 
     with get_connection() as connection:
         result = connection.execute(
-            "SELECT COUNT(*) FROM conversations"
+            """
+            SELECT COUNT(*) FROM messages
+            WHERE conversation_id = ?
+            """,
+            (DEFAULT_CONVERSATION_ID,),
         ).fetchone()
 
     return result[0]
@@ -169,12 +353,12 @@ def index_missing_embeddings() -> int:
 
     with get_connection() as connection:
         rows = connection.execute("""
-            SELECT c.id, c.content, c.created_at
-            FROM conversations c
+            SELECT m.id, m.content, m.created_at
+            FROM messages m
             LEFT JOIN embeddings e
-                ON c.id = e.conversation_id
+                ON m.id = e.message_id
             WHERE e.id IS NULL OR e.model != ?
-            ORDER BY c.id
+            ORDER BY m.id
         """, (EMBEDDING_MODEL,)).fetchall()
 
     indexed = 0
@@ -188,9 +372,9 @@ def index_missing_embeddings() -> int:
             connection.execute(
                 """
                 INSERT INTO embeddings
-                (conversation_id, vector, model, created_at)
+                (message_id, vector, model, created_at)
                 VALUES (?, ?, ?, ?)
-                ON CONFLICT(conversation_id) DO UPDATE SET
+                ON CONFLICT(message_id) DO UPDATE SET
                     vector = excluded.vector,
                     model = excluded.model,
                     created_at = excluded.created_at
@@ -258,14 +442,16 @@ def search_memories(
         raise ValueError("Limit must be greater than zero.")
 
     query_vector = generate_embedding(query)
+    initialize_memory()
 
     with get_connection() as connection:
         rows = connection.execute("""
-            SELECT c.id, c.role, c.content, c.created_at, e.vector
-            FROM conversations c
-            JOIN embeddings e ON c.id = e.conversation_id
-            WHERE c.role = 'user'
-        """).fetchall()
+            SELECT m.id, m.role, m.content, m.created_at, e.vector
+            FROM messages m
+            JOIN embeddings e ON m.id = e.message_id
+            WHERE m.conversation_id = ?
+              AND m.role = 'user'
+        """, (DEFAULT_CONVERSATION_ID,)).fetchall()
 
     results = []
 
@@ -390,6 +576,7 @@ def search_conversation_pairs(
         raise ValueError("Limit must be greater than zero")
 
     query_vector = generate_embedding(query.strip())
+    initialize_memory()
 
     connection = get_connection()
 
@@ -404,13 +591,15 @@ def search_conversation_pairs(
 
                 (
                     SELECT assistant_msg.content
-                    FROM conversations AS assistant_msg
+                    FROM messages AS assistant_msg
                     WHERE assistant_msg.role = 'assistant'
+                      AND assistant_msg.conversation_id = ?
                       AND assistant_msg.id > user_msg.id
                       AND NOT EXISTS (
                           SELECT 1
-                          FROM conversations AS next_user
+                          FROM messages AS next_user
                           WHERE next_user.role = 'user'
+                            AND next_user.conversation_id = ?
                             AND next_user.id > user_msg.id
                             AND next_user.id < assistant_msg.id
                       )
@@ -418,16 +607,20 @@ def search_conversation_pairs(
                     LIMIT 1
                 ) AS assistant_message
 
-            FROM conversations AS user_msg
+            FROM messages AS user_msg
 
             INNER JOIN embeddings
-                ON embeddings.conversation_id = user_msg.id
+                ON embeddings.message_id = user_msg.id
 
-            WHERE user_msg.role = 'user'
+            WHERE user_msg.conversation_id = ?
+              AND user_msg.role = 'user'
               AND (? IS NULL OR user_msg.id != ?)
               AND embeddings.model = ?
             """,
             (
+                DEFAULT_CONVERSATION_ID,
+                DEFAULT_CONVERSATION_ID,
+                DEFAULT_CONVERSATION_ID,
                 exclude_message_id,
                 exclude_message_id,
                 EMBEDDING_MODEL,
