@@ -16,51 +16,52 @@ from app.memory_extractor import extract_facts
 from app.response_router import route_request
 
 
-def run_voice_assistant(duration: int = 5) -> str:
-    """Record, understand, retrieve memories, execute tools, and speak."""
+NO_SPEECH_RESPONSE = "I couldn't hear you clearly. Please try again."
 
-    print("\n========== JARVIS VOICE ASSISTANT ==========")
 
-    # Initialize persistent memory.
-    initialize_memory()
+def _speak_response(response: str) -> None:
+    """Speak a response without allowing an audio-output failure to end a turn."""
+    try:
+        speak(response)
+    except Exception as error:
+        print(f"Warning: Text-to-speech failed: {error}")
 
-    # 1. Record audio.
+
+def _process_voice_turn(duration: int) -> str:
+    """Process one voice turn through memory, routing, and speech output."""
     audio_path = record_audio(
         "/tmp/jarvis-live-input.wav",
         duration=duration,
     )
 
-    # 2. Convert speech to text.
     print("\n[1/7] Recognizing your speech...")
-    recognized_text = transcribe_audio(audio_path)
+    try:
+        recognized_text = transcribe_audio(audio_path)
+    except ValueError as error:
+        print(f"Warning: No speech was transcribed: {error}")
+        recognized_text = ""
 
     print("\nYOU:")
     print(recognized_text)
 
     if not recognized_text or not recognized_text.strip():
-        response = "I couldn't hear you clearly. Please try again."
-
         print("\nJARVIS:")
-        print(response)
+        print(NO_SPEECH_RESPONSE)
+        _speak_response(NO_SPEECH_RESPONSE)
+        return NO_SPEECH_RESPONSE
 
-        speak(response)
-        return response
-
-    # 3. Retrieve previous conversation history.
     print("\n[2/7] Retrieving conversation history...")
 
     history = get_recent_messages(limit=10)
 
     print(f"Loaded {len(history)} previous messages.")
 
-    # 4. Save the user's message.
     print("\n[3/7] Saving your message...")
 
     message_id = save_message("user", recognized_text)
 
     print(f"User message saved: #{message_id}")
 
-    # 5. Extract and save explicitly stated personal facts.
     print("\n[4/7] Extracting personal facts...")
 
     try:
@@ -82,9 +83,8 @@ def run_voice_assistant(duration: int = 5) -> str:
     except Exception as error:
         print(f"Warning: Fact extraction failed: {error}")
 
-    # 6. Route the request.
     print("\n[5/7] Routing your request...")
-    
+
     routing_result = route_request(
         recognized_text,
         history=history,
@@ -113,20 +113,44 @@ def run_voice_assistant(duration: int = 5) -> str:
     else:
         print(f"Unexpected routing status: {status}")
 
-    # Display the response.
     print("\nJARVIS:")
     print(response)
 
-    # Save the assistant's response.
     save_message("assistant", response)
 
     print(f"\nTotal messages stored: {get_total_messages()}")
 
-    # 7. Convert response to speech.
     print("\n[6/7] Jarvis is speaking...")
 
-    speak(response)
+    _speak_response(response)
 
     print("\n[7/7] Interaction completed.")
 
     return response
+
+
+def run_voice_assistant(duration: int = 5) -> str:
+    """Run one voice interaction, preserving the existing single-turn API."""
+    print("\n========== JARVIS VOICE ASSISTANT ==========")
+    initialize_memory()
+    return _process_voice_turn(duration)
+
+
+def run_voice_assistant_loop(duration: int = 5) -> None:
+    """Run voice turns until the user enters ``q`` or ``quit``."""
+    print("\n========== JARVIS VOICE ASSISTANT ==========")
+    initialize_memory()
+
+    while True:
+        command = input("\nPress Enter to record, or type q to quit: ")
+        if command.strip().lower() in {"q", "quit"}:
+            print("\nJarvis stopped.")
+            return
+        if command.strip():
+            print("Press Enter to record, or type q to quit.")
+            continue
+
+        try:
+            _process_voice_turn(duration)
+        except Exception as error:
+            print(f"\nWarning: This voice turn failed and can be retried: {error}")

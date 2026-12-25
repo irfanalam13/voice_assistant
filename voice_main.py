@@ -1,14 +1,14 @@
 
 from dotenv import load_dotenv
 
-from app.assistant import run_voice_assistant
+from app.assistant import run_voice_assistant_loop
 
 
-def main():
+def main() -> None:
     load_dotenv()
 
     try:
-        run_voice_assistant(duration=5)
+        run_voice_assistant_loop(duration=5)
 
     except KeyboardInterrupt:
         print("\nJarvis stopped.")

@@ -2,6 +2,67 @@ from app import assistant
 from app.memory import DEFAULT_CONVERSATION_ID
 
 
+def _stub_voice_pipeline(
+    monkeypatch,
+    transcriptions=None,
+    recording_errors=None,
+    speech_errors=None,
+):
+    saved = []
+    routed = []
+    transcriptions = list(transcriptions or [])
+    recording_errors = list(recording_errors or [])
+    speech_errors = list(speech_errors or [])
+
+    monkeypatch.setattr(assistant, "initialize_memory", lambda: None)
+
+    def record_audio(*args, **kwargs):
+        if recording_errors:
+            error = recording_errors.pop(0)
+            if error is not None:
+                raise error
+        return "audio.wav"
+
+    def transcribe_audio(_):
+        result = transcriptions.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def save_message(role, content):
+        saved.append((role, content))
+        return len(saved)
+
+    def speak(_):
+        if speech_errors:
+            error = speech_errors.pop(0)
+            if error is not None:
+                raise error
+
+    def route_request(
+        question,
+        *,
+        history,
+        current_message_id,
+        conversation_id,
+    ):
+        routed.append(conversation_id)
+        return {
+            "status": "NOT_PERSONAL",
+            "response": f"Reply to {question}",
+        }
+
+    monkeypatch.setattr(assistant, "record_audio", record_audio)
+    monkeypatch.setattr(assistant, "transcribe_audio", transcribe_audio)
+    monkeypatch.setattr(assistant, "get_recent_messages", lambda limit: [])
+    monkeypatch.setattr(assistant, "save_message", save_message)
+    monkeypatch.setattr(assistant, "extract_facts", lambda _: [])
+    monkeypatch.setattr(assistant, "get_total_messages", lambda: len(saved))
+    monkeypatch.setattr(assistant, "speak", speak)
+    monkeypatch.setattr(assistant, "route_request", route_request)
+    return saved, routed
+
+
 def test_voice_assistant_keeps_default_conversation_call_pattern(monkeypatch):
     saved = []
     routed = {}
@@ -41,3 +102,109 @@ def test_voice_assistant_keeps_default_conversation_call_pattern(monkeypatch):
         ("assistant", "Hello!"),
     ]
     assert routed["conversation_id"] == DEFAULT_CONVERSATION_ID
+
+
+def test_empty_transcription_does_not_save_empty_messages(monkeypatch):
+    saved, routed = _stub_voice_pipeline(monkeypatch, transcriptions=["  "])
+
+    assert assistant.run_voice_assistant() == assistant.NO_SPEECH_RESPONSE
+    assert saved == []
+    assert routed == []
+
+
+def test_no_speech_value_error_is_handled_without_saving(monkeypatch):
+    saved, routed = _stub_voice_pipeline(
+        monkeypatch,
+        transcriptions=[ValueError("No speech detected in the audio.")],
+    )
+
+    assert assistant.run_voice_assistant() == assistant.NO_SPEECH_RESPONSE
+    assert saved == []
+    assert routed == []
+
+
+def test_loop_processes_multiple_turns_in_the_default_conversation(monkeypatch):
+    saved, routed = _stub_voice_pipeline(
+        monkeypatch,
+        transcriptions=["First question", "Second question"],
+    )
+    commands = iter(["", "", "q"])
+    monkeypatch.setattr("builtins.input", lambda _: next(commands))
+
+    assistant.run_voice_assistant_loop()
+
+    assert saved == [
+        ("user", "First question"),
+        ("assistant", "Reply to First question"),
+        ("user", "Second question"),
+        ("assistant", "Reply to Second question"),
+    ]
+    assert routed == [DEFAULT_CONVERSATION_ID, DEFAULT_CONVERSATION_ID]
+
+
+def test_loop_continues_after_empty_transcription(monkeypatch):
+    saved, routed = _stub_voice_pipeline(
+        monkeypatch,
+        transcriptions=["", "After silence"],
+    )
+    commands = iter(["", "", "q"])
+    monkeypatch.setattr("builtins.input", lambda _: next(commands))
+
+    assistant.run_voice_assistant_loop()
+
+    assert saved == [
+        ("user", "After silence"),
+        ("assistant", "Reply to After silence"),
+    ]
+    assert routed == [DEFAULT_CONVERSATION_ID]
+
+
+def test_loop_exits_gracefully_on_quit(monkeypatch):
+    saved, routed = _stub_voice_pipeline(monkeypatch)
+    monkeypatch.setattr("builtins.input", lambda _: "quit")
+
+    assert assistant.run_voice_assistant_loop() is None
+    assert saved == []
+    assert routed == []
+
+
+def test_loop_continues_after_a_recoverable_microphone_error(monkeypatch):
+    saved, routed = _stub_voice_pipeline(
+        monkeypatch,
+        transcriptions=["Still here"],
+        recording_errors=[RuntimeError("microphone unavailable"), None],
+    )
+    commands = iter(["", "", "q"])
+    monkeypatch.setattr("builtins.input", lambda _: next(commands))
+
+    assistant.run_voice_assistant_loop()
+
+    assert saved == [
+        ("user", "Still here"),
+        ("assistant", "Reply to Still here"),
+    ]
+    assert routed == [DEFAULT_CONVERSATION_ID]
+
+
+def test_loop_continues_after_transcription_and_tts_errors(monkeypatch):
+    saved, routed = _stub_voice_pipeline(
+        monkeypatch,
+        transcriptions=[
+            RuntimeError("transcription unavailable"),
+            "First later question",
+            "Second later question",
+        ],
+        speech_errors=[RuntimeError("speaker unavailable"), None],
+    )
+    commands = iter(["", "", "", "q"])
+    monkeypatch.setattr("builtins.input", lambda _: next(commands))
+
+    assistant.run_voice_assistant_loop()
+
+    assert saved == [
+        ("user", "First later question"),
+        ("assistant", "Reply to First later question"),
+        ("user", "Second later question"),
+        ("assistant", "Reply to Second later question"),
+    ]
+    assert routed == [DEFAULT_CONVERSATION_ID, DEFAULT_CONVERSATION_ID]
