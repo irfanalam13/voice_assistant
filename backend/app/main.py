@@ -1,4 +1,6 @@
-from fastapi import FastAPI, HTTPException, Query, Response, status
+from typing import Annotated
+
+from fastapi import FastAPI, HTTPException, Path, Query, Response, status
 
 from app.memory import (
     DEFAULT_CONVERSATION_ID,
@@ -29,12 +31,6 @@ app = FastAPI(
 
 
 def _raise_api_error(error: Exception, detail: str) -> None:
-    if isinstance(error, ValueError):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(error),
-        ) from error
-
     print(f"Conversation API request failed: {error}")
     raise HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -132,7 +128,9 @@ def list_conversations_endpoint(
     response_model=ConversationResponse,
     tags=["Conversations"],
 )
-def get_conversation_endpoint(conversation_id: int) -> ConversationResponse:
+def get_conversation_endpoint(
+    conversation_id: Annotated[int, Path(gt=0)],
+) -> ConversationResponse:
     return ConversationResponse(**_require_conversation(conversation_id))
 
 
@@ -142,7 +140,7 @@ def get_conversation_endpoint(conversation_id: int) -> ConversationResponse:
     tags=["Conversations"],
 )
 def rename_conversation_endpoint(
-    conversation_id: int,
+    conversation_id: Annotated[int, Path(gt=0)],
     request: ConversationRenameRequest,
 ) -> ConversationResponse:
     _require_conversation(conversation_id)
@@ -166,7 +164,9 @@ def rename_conversation_endpoint(
     response_class=Response,
     tags=["Conversations"],
 )
-def delete_conversation_endpoint(conversation_id: int) -> Response:
+def delete_conversation_endpoint(
+    conversation_id: Annotated[int, Path(gt=0)],
+) -> Response:
     _require_conversation(conversation_id)
     if conversation_id == DEFAULT_CONVERSATION_ID:
         raise HTTPException(
@@ -194,7 +194,7 @@ def delete_conversation_endpoint(conversation_id: int) -> Response:
     tags=["Conversations"],
 )
 def list_conversation_messages_endpoint(
-    conversation_id: int,
+    conversation_id: Annotated[int, Path(gt=0)],
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> list[ConversationMessageResponse]:
@@ -218,7 +218,7 @@ def list_conversation_messages_endpoint(
     tags=["Conversations"],
 )
 def send_conversation_message_endpoint(
-    conversation_id: int,
+    conversation_id: Annotated[int, Path(gt=0)],
     request: ConversationMessageRequest,
 ) -> ConversationChatResponse:
     _require_conversation(conversation_id)

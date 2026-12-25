@@ -224,9 +224,20 @@ def test_chat_service_isolates_history_and_routes_semantic_scope(
     assert len(second_messages) == 1
 
 
-def test_database_errors_do_not_leak_to_api_clients(api_client, monkeypatch):
+@pytest.mark.parametrize(
+    "internal_error",
+    [
+        sqlite3.OperationalError("sensitive database detail"),
+        ValueError("sensitive internal detail"),
+    ],
+)
+def test_internal_errors_do_not_leak_to_api_clients(
+    api_client,
+    monkeypatch,
+    internal_error,
+):
     def fail_listing(limit, offset):
-        raise sqlite3.OperationalError("sensitive database detail")
+        raise internal_error
 
     monkeypatch.setattr(main, "list_conversations", fail_listing)
     response = api_client.get("/api/v1/conversations")
