@@ -3,7 +3,7 @@ from app.llm import generate_response
 from app.memory_retriever import retrieve_fact
 from app.tools.dispatcher import handle_tool_request
 from app.tools.intent_router import detect_incomplete_calculation
-from app.memory import search_conversation_pairs
+from app.memory import DEFAULT_CONVERSATION_ID, search_conversation_pairs
 
 FACT_RESPONSE_TEMPLATES = {
     "learning_technologies": "You told me you're learning {value}.",
@@ -51,6 +51,7 @@ def route_request(
     question: str,
     history: list | None = None,
     current_message_id: int | None = None,
+    conversation_id: int = DEFAULT_CONVERSATION_ID,
 ) -> dict:
     """
     Route requests using memory, tools, or the LLM.
@@ -124,6 +125,7 @@ def route_request(
                 question,
                 limit=3,
                 exclude_message_id=current_message_id,
+                conversation_id=conversation_id,
             )
 
             # Recent history already contains these exchanges.

@@ -4,6 +4,7 @@ from app.audio.speech_to_text import transcribe_audio
 from app.audio.text_to_speech import speak
 
 from app.memory import (
+    DEFAULT_CONVERSATION_ID,
     initialize_memory,
     get_recent_messages,
     save_message,
@@ -88,6 +89,7 @@ def run_voice_assistant(duration: int = 5) -> str:
         recognized_text,
         history=history,
         current_message_id=message_id,
+        conversation_id=DEFAULT_CONVERSATION_ID,
     )
 
     status = routing_result["status"]

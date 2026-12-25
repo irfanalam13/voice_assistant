@@ -473,6 +473,31 @@ def get_recent_messages(
     return [dict(row) for row in reversed(rows)]
 
 
+def get_conversation_messages(
+    conversation_id: int,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[dict]:
+    """Retrieve paginated messages in chronological order."""
+
+    _validate_conversation_id(conversation_id)
+    _validate_pagination(limit, offset)
+    initialize_memory()
+
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, conversation_id, role, content, created_at
+            FROM messages
+            WHERE conversation_id = ?
+            ORDER BY id
+            LIMIT ? OFFSET ?
+            """,
+            (conversation_id, limit, offset),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def get_total_messages(
     conversation_id: int = DEFAULT_CONVERSATION_ID,
 ) -> int:

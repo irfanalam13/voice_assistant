@@ -1,6 +1,23 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query, Response, status
 
+from app.memory import (
+    DEFAULT_CONVERSATION_ID,
+    create_conversation,
+    delete_conversation,
+    get_conversation,
+    get_conversation_messages,
+    list_conversations,
+    rename_conversation,
+)
 from backend.app.schemas.chat import ChatRequest, ChatResponse
+from backend.app.schemas.conversations import (
+    ConversationChatResponse,
+    ConversationCreateRequest,
+    ConversationMessageRequest,
+    ConversationMessageResponse,
+    ConversationRenameRequest,
+    ConversationResponse,
+)
 from backend.app.services.chat import process_chat_message
 
 
@@ -9,6 +26,34 @@ app = FastAPI(
     description="Local-first API for the personal AI assistant.",
     version="0.1.0",
 )
+
+
+def _raise_api_error(error: Exception, detail: str) -> None:
+    if isinstance(error, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(error),
+        ) from error
+
+    print(f"Conversation API request failed: {error}")
+    raise HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail=detail,
+    ) from error
+
+
+def _require_conversation(conversation_id: int) -> dict:
+    try:
+        conversation = get_conversation(conversation_id)
+    except Exception as error:
+        _raise_api_error(error, "The conversation could not be retrieved.")
+
+    if conversation is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found.",
+        )
+    return conversation
 
 
 @app.get("/health", tags=["Health"])
@@ -47,3 +92,144 @@ def chat(request: ChatRequest) -> ChatResponse:
             status_code=500,
             detail="The assistant could not process your message.",
         ) from error
+
+
+@app.post(
+    "/api/v1/conversations",
+    response_model=ConversationResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Conversations"],
+)
+def create_conversation_endpoint(
+    request: ConversationCreateRequest,
+) -> ConversationResponse:
+    try:
+        return ConversationResponse(**create_conversation(request.title))
+    except Exception as error:
+        _raise_api_error(error, "The conversation could not be created.")
+
+
+@app.get(
+    "/api/v1/conversations",
+    response_model=list[ConversationResponse],
+    tags=["Conversations"],
+)
+def list_conversations_endpoint(
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> list[ConversationResponse]:
+    try:
+        return [
+            ConversationResponse(**conversation)
+            for conversation in list_conversations(limit, offset)
+        ]
+    except Exception as error:
+        _raise_api_error(error, "Conversations could not be listed.")
+
+
+@app.get(
+    "/api/v1/conversations/{conversation_id}",
+    response_model=ConversationResponse,
+    tags=["Conversations"],
+)
+def get_conversation_endpoint(conversation_id: int) -> ConversationResponse:
+    return ConversationResponse(**_require_conversation(conversation_id))
+
+
+@app.patch(
+    "/api/v1/conversations/{conversation_id}",
+    response_model=ConversationResponse,
+    tags=["Conversations"],
+)
+def rename_conversation_endpoint(
+    conversation_id: int,
+    request: ConversationRenameRequest,
+) -> ConversationResponse:
+    _require_conversation(conversation_id)
+    try:
+        conversation = rename_conversation(conversation_id, request.title)
+        if conversation is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Conversation not found.",
+            )
+        return ConversationResponse(**conversation)
+    except HTTPException:
+        raise
+    except Exception as error:
+        _raise_api_error(error, "The conversation could not be renamed.")
+
+
+@app.delete(
+    "/api/v1/conversations/{conversation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    tags=["Conversations"],
+)
+def delete_conversation_endpoint(conversation_id: int) -> Response:
+    _require_conversation(conversation_id)
+    if conversation_id == DEFAULT_CONVERSATION_ID:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The default conversation cannot be deleted.",
+        )
+
+    try:
+        deleted = delete_conversation(conversation_id)
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Conversation not found.",
+            )
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    except HTTPException:
+        raise
+    except Exception as error:
+        _raise_api_error(error, "The conversation could not be deleted.")
+
+
+@app.get(
+    "/api/v1/conversations/{conversation_id}/messages",
+    response_model=list[ConversationMessageResponse],
+    tags=["Conversations"],
+)
+def list_conversation_messages_endpoint(
+    conversation_id: int,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> list[ConversationMessageResponse]:
+    _require_conversation(conversation_id)
+    try:
+        return [
+            ConversationMessageResponse(**message)
+            for message in get_conversation_messages(
+                conversation_id,
+                limit=limit,
+                offset=offset,
+            )
+        ]
+    except Exception as error:
+        _raise_api_error(error, "Conversation messages could not be retrieved.")
+
+
+@app.post(
+    "/api/v1/conversations/{conversation_id}/messages",
+    response_model=ConversationChatResponse,
+    tags=["Conversations"],
+)
+def send_conversation_message_endpoint(
+    conversation_id: int,
+    request: ConversationMessageRequest,
+) -> ConversationChatResponse:
+    _require_conversation(conversation_id)
+    try:
+        result = process_chat_message(
+            request.message,
+            conversation_id=conversation_id,
+        )
+        return ConversationChatResponse(**result)
+    except Exception as error:
+        _raise_api_error(
+            error,
+            "The assistant could not process your message.",
+        )

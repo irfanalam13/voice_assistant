@@ -4,6 +4,14 @@ import pytest
 from app.response_router import route_request
 
 
+@pytest.fixture(autouse=True)
+def avoid_database_access(monkeypatch):
+    monkeypatch.setattr(
+        "app.response_router.search_conversation_pairs",
+        lambda *args, **kwargs: [],
+    )
+
+
 def test_found_uses_memory_not_llm(monkeypatch):
     def fake_retrieve(question):
         return {
@@ -245,6 +253,41 @@ def test_general_question_falls_back_to_llm(monkeypatch):
 
     assert result["status"] == "NOT_PERSONAL"
     assert result["response"] == "FastAPI is a Python web framework."
+
+
+def test_general_question_scopes_semantic_retrieval_to_conversation(
+    monkeypatch,
+):
+    calls = []
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: {"status": "NOT_PERSONAL", "fact": None},
+    )
+    monkeypatch.setattr(
+        "app.response_router.handle_tool_request",
+        lambda question: None,
+    )
+
+    def fake_search(*args, **kwargs):
+        calls.append(kwargs)
+        return []
+
+    monkeypatch.setattr(
+        "app.response_router.search_conversation_pairs",
+        fake_search,
+    )
+    monkeypatch.setattr(
+        "app.response_router.generate_response",
+        lambda *args, **kwargs: "Answer",
+    )
+
+    result = route_request(
+        "Explain SQLite",
+        conversation_id=42,
+    )
+
+    assert result["response"] == "Answer"
+    assert calls[0]["conversation_id"] == 42
 
 
 
