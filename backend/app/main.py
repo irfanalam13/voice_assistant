@@ -1,6 +1,7 @@
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Path, Query, Response, status
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.memory import (
     DEFAULT_CONVERSATION_ID,
@@ -27,6 +28,16 @@ app = FastAPI(
     title="Personal AI Assistant API",
     description="Local-first API for the personal AI assistant.",
     version="0.1.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Content-Type"],
 )
 
 

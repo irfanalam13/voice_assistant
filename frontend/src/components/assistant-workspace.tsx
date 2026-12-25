@@ -1,0 +1,686 @@
+"use client";
+
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  ApiError,
+  type Conversation,
+  type ConversationMessage,
+  createConversation,
+  deleteConversation,
+  getHealth,
+  listConversations,
+  listMessages,
+  renameConversation,
+  sendMessage,
+} from "@/lib/api";
+
+type ConnectionState = "checking" | "online" | "offline";
+
+function Icon({
+  name,
+  size = 18,
+}: {
+  name: "plus" | "chat" | "edit" | "trash" | "send" | "menu" | "close";
+  size?: number;
+}) {
+  const paths = {
+    plus: <path d="M12 5v14M5 12h14" />,
+    chat: (
+      <path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-5.5A7.5 7.5 0 1 1 20 11.5Z" />
+    ),
+    edit: (
+      <>
+        <path d="m14.5 6.5 3 3M4 20l4.2-.8L19 8.4a2.1 2.1 0 0 0-3-3L5.2 16.2 4 20Z" />
+      </>
+    ),
+    trash: (
+      <>
+        <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+      </>
+    ),
+    send: <path d="m21 3-7.2 18-3.4-7.4L3 10.2 21 3Zm-10.6 10.6L21 3" />,
+    menu: <path d="M4 6h16M4 12h16M4 18h16" />,
+    close: <path d="m6 6 12 12M18 6 6 18" />,
+  } satisfies Record<typeof name, ReactNode>;
+
+  return (
+    <svg
+      aria-hidden="true"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {paths[name]}
+    </svg>
+  );
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.message;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return "Something went wrong. Please try again.";
+}
+
+function formatTime(value: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
+
+export default function AssistantWorkspace() {
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<number | null>(
+    null,
+  );
+  const [messages, setMessages] = useState<ConversationMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [connectionState, setConnectionState] =
+    useState<ConnectionState>("checking");
+  const [isStarting, setIsStarting] = useState(true);
+  const [isLoadingMessages, setIsLoadingMessages] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [isCreating, setIsCreating] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [busyConversationId, setBusyConversationId] = useState<number | null>(
+    null,
+  );
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  const activeConversationRef = useRef<number | null>(null);
+  const workspaceRequestRef = useRef(0);
+  const messageRequestRef = useRef(0);
+  const sendLockRef = useRef(false);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  const setActiveConversation = useCallback((conversationId: number | null) => {
+    if (activeConversationRef.current !== conversationId) {
+      setMessages([]);
+      setIsLoadingMessages(false);
+      messageRequestRef.current += 1;
+    }
+    activeConversationRef.current = conversationId;
+    setActiveConversationId(conversationId);
+    setError(null);
+    setMobileSidebarOpen(false);
+  }, []);
+
+  const refreshConversations = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      const nextConversations = await listConversations();
+      setConversations(nextConversations);
+      setConnectionState("online");
+      return nextConversations;
+    } catch (requestError) {
+      setConnectionState("offline");
+      setError(getErrorMessage(requestError));
+      return null;
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, []);
+
+  const loadMessages = useCallback(async (conversationId: number) => {
+    const requestNumber = ++messageRequestRef.current;
+    setIsLoadingMessages(true);
+    try {
+      const nextMessages = await listMessages(conversationId);
+      if (
+        requestNumber === messageRequestRef.current &&
+        activeConversationRef.current === conversationId
+      ) {
+        setMessages(nextMessages);
+        setError(null);
+      }
+      return nextMessages;
+    } catch (requestError) {
+      if (
+        requestNumber === messageRequestRef.current &&
+        activeConversationRef.current === conversationId
+      ) {
+        setError(getErrorMessage(requestError));
+      }
+      return null;
+    } finally {
+      if (
+        requestNumber === messageRequestRef.current &&
+        activeConversationRef.current === conversationId
+      ) {
+        setIsLoadingMessages(false);
+      }
+    }
+  }, []);
+
+  const initializeWorkspace = useCallback(async () => {
+    const requestNumber = ++workspaceRequestRef.current;
+    try {
+      await getHealth();
+      if (requestNumber !== workspaceRequestRef.current) {
+        return;
+      }
+      setConnectionState("online");
+      const initialConversations = await listConversations();
+      if (requestNumber !== workspaceRequestRef.current) {
+        return;
+      }
+      setConversations(initialConversations);
+      const firstConversation = initialConversations[0];
+      setActiveConversation(firstConversation?.id ?? null);
+    } catch (requestError) {
+      if (requestNumber !== workspaceRequestRef.current) {
+        return;
+      }
+      setConnectionState("offline");
+      setError(getErrorMessage(requestError));
+    } finally {
+      if (requestNumber === workspaceRequestRef.current) {
+        setIsStarting(false);
+      }
+    }
+  }, [setActiveConversation]);
+
+  useEffect(() => {
+    let isCurrent = true;
+    queueMicrotask(() => {
+      if (isCurrent) {
+        void initializeWorkspace();
+      }
+    });
+    return () => {
+      isCurrent = false;
+      workspaceRequestRef.current += 1;
+    };
+  }, [initializeWorkspace]);
+
+  useEffect(() => {
+    if (activeConversationId === null) {
+      messageRequestRef.current += 1;
+      return;
+    }
+    let isCurrent = true;
+    queueMicrotask(() => {
+      if (isCurrent) {
+        void loadMessages(activeConversationId);
+      }
+    });
+    return () => {
+      isCurrent = false;
+      messageRequestRef.current += 1;
+    };
+  }, [activeConversationId, loadMessages]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, isLoadingMessages]);
+
+  const activeConversation = conversations.find(
+    (conversation) => conversation.id === activeConversationId,
+  );
+
+  async function handleCreateConversation() {
+    if (isCreating) {
+      return;
+    }
+    setIsCreating(true);
+    setError(null);
+    try {
+      const conversation = await createConversation();
+      setConversations((current) => [
+        conversation,
+        ...current.filter((item) => item.id !== conversation.id),
+      ]);
+      setActiveConversation(conversation.id);
+      await refreshConversations();
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setIsCreating(false);
+    }
+  }
+
+  async function handleRenameConversation(conversation: Conversation) {
+    const title = window.prompt("Rename conversation", conversation.title);
+    if (title === null) {
+      return;
+    }
+    setBusyConversationId(conversation.id);
+    setError(null);
+    try {
+      await renameConversation(conversation.id, title);
+      await refreshConversations();
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setBusyConversationId(null);
+    }
+  }
+
+  async function handleDeleteConversation(conversation: Conversation) {
+    if (
+      !window.confirm(
+        `Delete “${conversation.title}”? Its messages will also be deleted.`,
+      )
+    ) {
+      return;
+    }
+    setBusyConversationId(conversation.id);
+    setError(null);
+    try {
+      await deleteConversation(conversation.id);
+      const remaining = conversations.filter(
+        (item) => item.id !== conversation.id,
+      );
+      setConversations(remaining);
+      if (activeConversationRef.current === conversation.id) {
+        setActiveConversation(remaining[0]?.id ?? null);
+      }
+      await refreshConversations();
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setBusyConversationId(null);
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const message = draft.trim();
+    const conversationId = activeConversationRef.current;
+    if (!message || conversationId === null || sendLockRef.current) {
+      return;
+    }
+
+    sendLockRef.current = true;
+    setIsSending(true);
+    setDraft("");
+    setError(null);
+    try {
+      const response = await sendMessage(conversationId, message);
+      if (activeConversationRef.current !== conversationId) {
+        return;
+      }
+      const refreshedMessages = await loadMessages(conversationId);
+      if (refreshedMessages === null) {
+        const timestamp = new Date().toISOString();
+        setMessages((current) => [
+          ...current,
+          {
+            id: response.user_message_id,
+            conversation_id: conversationId,
+            role: "user",
+            content: message,
+            created_at: timestamp,
+          },
+          {
+            id: response.assistant_message_id,
+            conversation_id: conversationId,
+            role: "assistant",
+            content: response.response,
+            created_at: timestamp,
+          },
+        ]);
+      }
+      await refreshConversations();
+    } catch (requestError) {
+      if (activeConversationRef.current === conversationId) {
+        setDraft(message);
+        setError(getErrorMessage(requestError));
+      }
+    } finally {
+      sendLockRef.current = false;
+      setIsSending(false);
+    }
+  }
+
+  function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  return (
+    <main className="assistant-app">
+      <button
+        aria-label="Close conversation sidebar"
+        className={`sidebar-backdrop ${mobileSidebarOpen ? "is-visible" : ""}`}
+        onClick={() => setMobileSidebarOpen(false)}
+        tabIndex={mobileSidebarOpen ? 0 : -1}
+        type="button"
+      />
+      <aside className={`conversation-sidebar ${mobileSidebarOpen ? "is-open" : ""}`}>
+        <div className="sidebar-brand">
+          <div className="brand-mark" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          <div>
+            <p className="brand-name">JARVIS</p>
+            <p className="brand-caption">PERSONAL ASSISTANT</p>
+          </div>
+          <button
+            aria-label="Close sidebar"
+            className="icon-button sidebar-close"
+            onClick={() => setMobileSidebarOpen(false)}
+            type="button"
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+
+        <button
+          className="new-conversation-button"
+          disabled={isCreating}
+          onClick={() => void handleCreateConversation()}
+          type="button"
+        >
+          <Icon name="plus" />
+          <span>{isCreating ? "Creating…" : "New conversation"}</span>
+        </button>
+
+        <div className="conversation-list-heading">
+          <span>YOUR CONVERSATIONS</span>
+          <button
+            aria-label="Refresh conversations"
+            className={`icon-button refresh-button ${isRefreshing ? "is-spinning" : ""}`}
+            disabled={isRefreshing}
+            onClick={() => void refreshConversations()}
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M20 7v5h-5M4 17v-5h5" />
+              <path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2" />
+            </svg>
+          </button>
+        </div>
+
+        <nav aria-label="Conversations" className="conversation-list">
+          {conversations.length === 0 && !isStarting ? (
+            <div className="sidebar-empty">
+              <Icon name="chat" size={17} />
+              <p>No conversations yet.</p>
+              <span>Create one to get started.</span>
+            </div>
+          ) : (
+            conversations.map((conversation) => {
+              const active = conversation.id === activeConversationId;
+              const busy = busyConversationId === conversation.id;
+              return (
+                <div
+                  className={`conversation-row ${active ? "is-active" : ""}`}
+                  key={conversation.id}
+                >
+                  <button
+                    aria-current={active ? "page" : undefined}
+                    className="conversation-select"
+                    onClick={() => setActiveConversation(conversation.id)}
+                    type="button"
+                  >
+                    <Icon name="chat" size={16} />
+                    <span className="conversation-title">{conversation.title}</span>
+                  </button>
+                  <div className="conversation-actions">
+                    <button
+                      aria-label={`Rename ${conversation.title}`}
+                      className="icon-button"
+                      disabled={busy}
+                      onClick={() => void handleRenameConversation(conversation)}
+                      type="button"
+                    >
+                      <Icon name="edit" size={15} />
+                    </button>
+                    <button
+                      aria-label={`Delete ${conversation.title}`}
+                      className="icon-button danger-action"
+                      disabled={busy}
+                      onClick={() => void handleDeleteConversation(conversation)}
+                      type="button"
+                    >
+                      <Icon name="trash" size={15} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </nav>
+
+        <div className="sidebar-footer">
+          <span className={`connection-dot ${connectionState}`} />
+          <span>
+            {connectionState === "online"
+              ? "Local assistant connected"
+              : connectionState === "checking"
+                ? "Connecting to assistant…"
+                : "Assistant unavailable"}
+          </span>
+        </div>
+      </aside>
+
+      <section aria-label="Chat" className="chat-panel">
+        <header className="chat-header">
+          <button
+            aria-label="Open conversations"
+            className="icon-button mobile-menu-button"
+            onClick={() => setMobileSidebarOpen(true)}
+            type="button"
+          >
+            <Icon name="menu" />
+          </button>
+          <div className="chat-heading">
+            <p className="eyebrow">YOUR PRIVATE WORKSPACE</p>
+            <h1>{activeConversation?.title ?? "Personal AI Assistant"}</h1>
+          </div>
+          <div className={`header-status ${connectionState}`}>
+            <span className={`connection-dot ${connectionState}`} />
+            {connectionState === "online"
+              ? "Local & ready"
+              : connectionState === "checking"
+                ? "Connecting"
+                : "Offline"}
+          </div>
+        </header>
+
+        <div aria-live="polite" className="chat-content">
+          {error && (
+            <div className="error-banner" role="alert">
+              <span>{error}</span>
+              <button
+                className="error-retry"
+                onClick={() => {
+                  setError(null);
+                  setConnectionState("checking");
+                  setIsStarting(true);
+                  void initializeWorkspace();
+                }}
+                type="button"
+              >
+                Retry connection
+              </button>
+              <button
+                aria-label="Dismiss error"
+                className="icon-button"
+                onClick={() => setError(null)}
+                type="button"
+              >
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+          )}
+
+          {isStarting ? (
+            <div className="center-state">
+              <span className="loader large" />
+              <p>Connecting to your assistant…</p>
+            </div>
+          ) : activeConversationId === null ? (
+            <div className="welcome-state">
+              <div className="welcome-orbit">
+                <div className="welcome-core">J</div>
+              </div>
+              <p className="eyebrow">LOCAL. PRIVATE. YOURS.</p>
+              <h2>A little more clarity,<br />whenever you need it.</h2>
+              <p className="welcome-description">
+                Start a conversation with your personal assistant. Your chats
+                stay in your local workspace.
+              </p>
+              <button
+                className="welcome-action"
+                disabled={isCreating}
+                onClick={() => void handleCreateConversation()}
+                type="button"
+              >
+                <Icon name="plus" size={17} />
+                Start a conversation
+              </button>
+            </div>
+          ) : isLoadingMessages && messages.length === 0 ? (
+            <div className="center-state">
+              <span className="loader large" />
+              <p>Loading conversation…</p>
+            </div>
+          ) : messages.length === 0 ? (
+            <div className="welcome-state conversation-empty">
+              <div className="welcome-orbit">
+                <div className="welcome-core">J</div>
+              </div>
+              <p className="eyebrow">A FRESH PAGE</p>
+              <h2>What would you like<br />to work through?</h2>
+              <p className="welcome-description">
+                Ask a question, explore an idea, or simply pick up where you
+                want to begin.
+              </p>
+            </div>
+          ) : (
+            <div className="message-list">
+              <div className="conversation-date">
+                <span>Conversation history</span>
+              </div>
+              {messages.map((message) => (
+                <article
+                  className={`message-row ${message.role}`}
+                  key={message.id}
+                >
+                  {message.role === "assistant" && (
+                    <div className="assistant-avatar" aria-hidden="true">
+                      J
+                    </div>
+                  )}
+                  <div className="message-content">
+                    <div className="message-meta">
+                      <span>{message.role === "user" ? "You" : "Jarvis"}</span>
+                      <time dateTime={message.created_at}>
+                        {formatTime(message.created_at)}
+                      </time>
+                    </div>
+                    <div className="message-bubble">{message.content}</div>
+                  </div>
+                </article>
+              ))}
+              {isSending && (
+                <div className="message-row assistant">
+                  <div className="assistant-avatar" aria-hidden="true">
+                    J
+                  </div>
+                  <div className="message-content">
+                    <div className="message-meta">
+                      <span>Jarvis</span>
+                      <span className="thinking-label">THINKING</span>
+                    </div>
+                    <div className="message-bubble thinking-bubble">
+                      <span className="thinking-dots">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+              <div ref={messagesEndRef} />
+            </div>
+          )}
+        </div>
+
+        <footer className="composer-area">
+          <form className="composer" onSubmit={(event) => void handleSubmit(event)}>
+            <textarea
+              aria-label="Message Jarvis"
+              disabled={
+                activeConversationId === null ||
+                connectionState !== "online" ||
+                isSending
+              }
+              maxLength={10000}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={handleComposerKeyDown}
+              placeholder={
+                connectionState === "online"
+                  ? "Message your assistant…"
+                  : "Connect to the backend to start chatting"
+              }
+              rows={1}
+              value={draft}
+            />
+            <div className="composer-bottom">
+              <span className="composer-hint">
+                <kbd>Enter</kbd> to send <span>·</span> <kbd>Shift + Enter</kbd>{" "}
+                for a new line
+              </span>
+              <button
+                aria-label="Send message"
+                className="send-button"
+                disabled={
+                  !draft.trim() ||
+                  activeConversationId === null ||
+                  connectionState !== "online" ||
+                  isSending
+                }
+                type="submit"
+              >
+                {isSending ? <span className="loader" /> : <Icon name="send" size={17} />}
+              </button>
+            </div>
+          </form>
+          <p className="privacy-note">
+            Your assistant runs locally. Responses may take a moment.
+          </p>
+        </footer>
+      </section>
+    </main>
+  );
+}

@@ -1,0 +1,158 @@
+export type Conversation = {
+  id: number;
+  title: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ConversationMessage = {
+  id: number;
+  conversation_id: number;
+  role: "user" | "assistant";
+  content: string;
+  created_at: string;
+};
+
+export type ConversationChatResponse = {
+  status: string;
+  response: string;
+  user_message_id: number;
+  assistant_message_id: number;
+  conversation_id: number;
+};
+
+type ErrorBody = {
+  detail?: string | Array<{ msg?: string }>;
+};
+
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000"
+).replace(/\/+$/, "");
+const PAGE_SIZE = 100;
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers: {
+        Accept: "application/json",
+        ...(init?.body ? { "Content-Type": "application/json" } : {}),
+        ...init?.headers,
+      },
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(
+      `Cannot connect to the assistant API at ${API_BASE_URL}. Check that the backend is running.`,
+      0,
+    );
+  }
+
+  const bodyText = await response.text();
+  let body: unknown;
+  if (bodyText) {
+    try {
+      body = JSON.parse(bodyText);
+    } catch {
+      body = undefined;
+    }
+  }
+
+  if (!response.ok) {
+    const detail = (body as ErrorBody | undefined)?.detail;
+    const message =
+      typeof detail === "string"
+        ? detail
+        : Array.isArray(detail)
+          ? detail.map((item) => item.msg ?? "Invalid request").join("; ")
+          : `The request failed with status ${response.status}.`;
+    throw new ApiError(message, response.status);
+  }
+
+  if (!bodyText) {
+    return undefined as T;
+  }
+  if (body === undefined) {
+    throw new ApiError("The assistant API returned an invalid response.", response.status);
+  }
+  return body as T;
+}
+
+export async function getHealth(): Promise<{ status: string; service: string }> {
+  return request("/health");
+}
+
+export async function listConversations(): Promise<Conversation[]> {
+  const conversations: Conversation[] = [];
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const page = await request<Conversation[]>(
+      `/api/v1/conversations?limit=${PAGE_SIZE}&offset=${offset}`,
+    );
+    conversations.push(...page);
+    if (page.length < PAGE_SIZE) {
+      return conversations;
+    }
+  }
+}
+
+export function createConversation(title?: string): Promise<Conversation> {
+  return request("/api/v1/conversations", {
+    method: "POST",
+    body: JSON.stringify(title ? { title } : {}),
+  });
+}
+
+export function renameConversation(
+  conversationId: number,
+  title: string,
+): Promise<Conversation> {
+  return request(`/api/v1/conversations/${conversationId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ title }),
+  });
+}
+
+export async function deleteConversation(conversationId: number): Promise<void> {
+  await request<void>(`/api/v1/conversations/${conversationId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function listMessages(
+  conversationId: number,
+): Promise<ConversationMessage[]> {
+  const messages: ConversationMessage[] = [];
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const page = await request<ConversationMessage[]>(
+      `/api/v1/conversations/${conversationId}/messages?limit=${PAGE_SIZE}&offset=${offset}`,
+    );
+    messages.push(...page);
+    if (page.length < PAGE_SIZE) {
+      return messages;
+    }
+  }
+}
+
+export function sendMessage(
+  conversationId: number,
+  message: string,
+): Promise<ConversationChatResponse> {
+  return request(`/api/v1/conversations/${conversationId}/messages`, {
+    method: "POST",
+    body: JSON.stringify({ message }),
+  });
+}
