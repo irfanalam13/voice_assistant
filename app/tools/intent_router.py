@@ -2,7 +2,7 @@ import re
 
 from app.tools.task_intents import detect_task_intent
 from app.tools.reminder_intents import detect_reminder_intent
-
+from app.tools.application_launcher import APPLICATIONS
 
 DATETIME_PATTERNS = [
     r"\bwhat time is it\b",
@@ -53,7 +53,7 @@ def _extract_calculation(message: str) -> str | None:
     # 2. Convert mathematical words into operators.
     for word_pattern, operator in OPERATOR_WORDS.items():
         normalized = re.sub(word_pattern, operator, normalized)
-        
+
     # Handle multiplication written as x between numbers.
     normalized = re.sub(
         r"(?<=\d)\s*x\s*(?=\d)",
@@ -151,7 +151,7 @@ def detect_incomplete_calculation(message: str) -> str | None:
     if not re.fullmatch(r"[0-9\s().+\-*/%]+", preceding_expression):
         return None
 
-    
+
     if not re.search(r"\d", preceding_expression):
         return None
 
@@ -178,7 +178,31 @@ def detect_incomplete_calculation(message: str) -> str | None:
         "Your calculation is incomplete. "
         f"What number should come after the '{operator}' operator?"
     )
+def detect_application_intent(message: str) -> dict | None:
+    """Detect explicit requests to launch approved desktop applications."""
 
+    if not isinstance(message, str) or not message.strip():
+        return None
+
+    aliases = sorted(APPLICATIONS, key=len, reverse=True)
+    application_pattern = "|".join(re.escape(alias) for alias in aliases)
+
+    pattern = (
+        r"\b(?:open|launch|start|run)\s+(?:the\s+)?"
+        rf"(?P<application>{application_pattern})\b"
+    )
+
+    match = re.search(pattern, message.lower().strip())
+
+    if not match:
+        return None
+
+    return {
+        "tool_name": "open_application",
+        "arguments": {
+            "application": match.group("application"),
+        },
+    }
 
 def detect_tool_intent(message: str) -> dict | None:
     """Detect whether a message requests an available tool."""
@@ -198,6 +222,10 @@ def detect_tool_intent(message: str) -> dict | None:
         elif "today" in lower or "daily briefing" in lower:
             arguments["date"] = "today"
         return {"tool_name": "daily_briefing", "arguments": arguments}
+    application_intent = detect_application_intent(message)
+
+    if application_intent is not None:
+        return application_intent
 
     reminder_intent = detect_reminder_intent(message)
     if reminder_intent is not None:

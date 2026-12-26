@@ -53,3 +53,14 @@ def test_unexpected_arguments():
 def test_arguments_must_be_dictionary():
     with pytest.raises(ValueError, match="dictionary"):
         execute_tool("calculator", "10 + 5")
+
+def test_open_application_is_registered():
+    tools = get_available_tools()
+    names = [tool["name"] for tool in tools]
+
+    assert "open_application" in names
+
+
+def test_open_application_requires_application_argument():
+    with pytest.raises(ValueError, match="Missing required arguments"):
+        execute_tool("open_application")

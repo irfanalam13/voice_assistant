@@ -342,3 +342,36 @@ def test_incomplete_calculation_never_reaches_tool_or_llm(
 
     assert result["status"] == "NEEDS_CLARIFICATION"
     assert result["response"] == expected_response
+
+def test_open_application_request_uses_tool_not_llm(monkeypatch):
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: {"status": "NOT_PERSONAL", "fact": None},
+    )
+
+    monkeypatch.setattr(
+        "app.response_router.handle_tool_request",
+        lambda question: {
+            "status": "SUCCESS",
+            "tool_name": "open_application",
+            "result": {
+                "application": "Google Chrome",
+                "desktop_id": "google-chrome",
+                "status": "launched",
+            },
+        },
+    )
+
+    def fail_if_called(*args, **kwargs):
+        pytest.fail("LLM must not be called when the launcher handles the request")
+
+    monkeypatch.setattr(
+        "app.response_router.generate_response",
+        fail_if_called,
+    )
+
+    result = route_request("Open Chrome")
+
+    assert result["status"] == "TOOL_EXECUTED"
+    assert result["tool_name"] == "open_application"
+    assert result["response"] == "Opened Google Chrome."

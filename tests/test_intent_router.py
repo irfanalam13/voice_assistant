@@ -79,7 +79,7 @@ def test_detect_calculator_intent_with_speech_comma():
         "tool_name": "calculator",
         "arguments": {"expression": "125 * 8"},
     }
-    
+
 @pytest.mark.parametrize(
     "message",
     [
@@ -91,7 +91,7 @@ def test_detect_calculator_intent_with_speech_comma():
 )
 def test_invalid_calculation_returns_none(message):
     assert detect_tool_intent(message) is None
-    
+
 def test_detect_calculator_intent_with_x_multiplication():
     result = detect_tool_intent("Calculate 125.2x8.0.")
 
@@ -99,7 +99,7 @@ def test_detect_calculator_intent_with_x_multiplication():
         "tool_name": "calculator",
         "arguments": {"expression": "125.2 * 8.0"},
     }
-    
+
 def test_detect_calculator_intent_with_whisper_misheard_prefix():
     result = detect_tool_intent("Conclude to 125 Multiplied by 8.")
 
@@ -107,7 +107,7 @@ def test_detect_calculator_intent_with_whisper_misheard_prefix():
         "tool_name": "calculator",
         "arguments": {"expression": "125 * 8"},
     }
-    
+
 def test_detect_calculator_intent_with_multiply_by():
     result = detect_tool_intent("Calculate 125, Multiply by 8.")
 
@@ -115,8 +115,8 @@ def test_detect_calculator_intent_with_multiply_by():
         "tool_name": "calculator",
         "arguments": {"expression": "125 * 8"},
     }
-    
-    
+
+
 
 @pytest.mark.parametrize(
     "message, expected",
@@ -168,7 +168,7 @@ def test_normal_messages_are_not_incomplete_calculations(message):
 
     assert callable(detector)
     assert detector(message) is None
-    
+
 
 @pytest.mark.parametrize(
     "message, expected",
@@ -230,3 +230,39 @@ def test_detect_incomplete_symbol_and_word_operators(message, expected):
 )
 def test_detect_incomplete_compound_calculation(message, expected):
     assert detect_incomplete_calculation(message) == expected
+
+@pytest.mark.parametrize(
+    "message, expected",
+    [
+        ("Open Chrome", "chrome"),
+        ("Launch Brave", "brave"),
+        ("Start VS Code", "vs code"),
+        ("Open Visual Studio Code", "visual studio code"),
+        ("Run Blender", "blender"),
+        ("Open Kiro", "kiro"),
+        ("Launch VLC", "vlc"),
+        ("Open pgAdmin", "pgadmin"),
+        ("Start VirtualBox", "virtualbox"),
+        ("Open Remmina", "remmina"),
+    ],
+)
+def test_detect_application_intent(message, expected):
+    result = detect_tool_intent(message)
+
+    assert result == {
+        "tool_name": "open_application",
+        "arguments": {"application": expected},
+    }
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Open terminal",
+        "Explain how Chrome works",
+        "I like using Blender",
+        "What is VS Code?",
+    ],
+)
+def test_unapproved_or_unrelated_application_intent(message):
+    assert detect_tool_intent(message) is None

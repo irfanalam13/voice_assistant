@@ -18,13 +18,18 @@ from app.tools.reminder_tools import (
     reminder_deliver,
 )
 from app.planning.service import build_daily_briefing
-
+from app.tools.application_launcher import launch_application
 
 def daily_briefing(date=None) -> dict:
     return build_daily_briefing(date)
 
 
 TOOLS = {
+    "open_application": {
+        "description": "Open an approved installed desktop application.",
+        "function": launch_application,
+        "required_arguments": {"application"},
+    },
     "calculator": {
         "description": "Perform mathematical calculations.",
         "function": calculate,

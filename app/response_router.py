@@ -76,6 +76,9 @@ def build_tool_response(tool_result: dict) -> str:
     if tool_name == "task_delete":
         return "Task deleted."
 
+    if tool_name == "open_application":
+        return f"Opened {result['application']}."
+
     if tool_name == "reminder_create":
         reminder = tool_result["result"]
         return f"Created reminder #{reminder['id']}: {reminder['title']}."
@@ -119,7 +122,7 @@ def build_tool_response(tool_result: dict) -> str:
     return "The tool completed successfully."
 
 
-  
+
 def route_request(
     question: str,
     history: list | None = None,

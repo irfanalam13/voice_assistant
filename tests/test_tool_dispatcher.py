@@ -34,3 +34,21 @@ def test_dispatch_calculator_error():
     assert result["status"] == "ERROR"
     assert result["tool_name"] == "calculator"
     assert result["error"] == "Cannot divide by zero."
+
+def test_dispatch_open_application(monkeypatch):
+    from app.tools import registry
+
+    monkeypatch.setitem(
+        registry.TOOLS["open_application"],
+        "function",
+        lambda application: {
+            "application": application,
+            "status": "launched",
+        },
+    )
+
+    result = handle_tool_request("Open Chrome")
+
+    assert result["status"] == "SUCCESS"
+    assert result["tool_name"] == "open_application"
+    assert result["result"]["application"] == "chrome"
