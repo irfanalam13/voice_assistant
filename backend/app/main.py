@@ -1,7 +1,22 @@
+import base64
+import binascii
+import io
+import tempfile
+from pathlib import Path as FilePath
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Path, Query, Response, status
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Path,
+    Query,
+    Response,
+    status,
+)
 from fastapi.middleware.cors import CORSMiddleware
+import soundfile as sf
+
+from app.audio.speech_to_text import transcribe_audio
 
 from app.memory import (
     DEFAULT_CONVERSATION_ID,
@@ -20,6 +35,7 @@ from backend.app.schemas.conversations import (
     ConversationMessageResponse,
     ConversationRenameRequest,
     ConversationResponse,
+    ConversationVoiceRequest,
 )
 from backend.app.services.chat import process_chat_message
 
@@ -99,6 +115,93 @@ def chat(request: ChatRequest) -> ChatResponse:
             status_code=500,
             detail="The assistant could not process your message.",
         ) from error
+
+
+@app.post(
+    "/api/v1/conversations/{conversation_id}/voice",
+    response_model=ConversationChatResponse,
+    tags=["Chat", "Voice"],
+)
+def voice_chat(
+    conversation_id: Annotated[int, Path(gt=0)],
+    request: ConversationVoiceRequest,
+) -> ConversationChatResponse:
+    """Transcribe local WAV audio and process it in one conversation."""
+    _require_conversation(conversation_id)
+    try:
+        audio_bytes = base64.b64decode(
+            request.audio_base64,
+            validate=True,
+        )
+    except (binascii.Error, ValueError) as error:
+        raise HTTPException(
+            status_code=422,
+            detail="Voice audio encoding is invalid.",
+        ) from error
+    if not audio_bytes:
+        raise HTTPException(
+            status_code=422,
+            detail="Voice audio cannot be empty.",
+        )
+
+    temporary_path: FilePath | None = None
+    try:
+        audio, sample_rate = sf.read(
+            io.BytesIO(audio_bytes),
+            dtype="float32",
+            always_2d=False,
+        )
+        if sample_rate != 16000:
+            raise HTTPException(
+                status_code=422,
+                detail="Voice audio must use a 16 kHz sample rate.",
+            )
+        if getattr(audio, "size", 0) == 0:
+            raise HTTPException(
+                status_code=422,
+                detail="Voice audio cannot be empty.",
+            )
+
+        with tempfile.NamedTemporaryFile(
+            suffix=".wav",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = FilePath(temporary_file.name)
+        sf.write(
+            temporary_path,
+            audio,
+            sample_rate,
+            subtype="PCM_16",
+        )
+        message = transcribe_audio(temporary_path).strip()
+        if not message:
+            raise HTTPException(
+                status_code=422,
+                detail="No speech detected.",
+            )
+        result = process_chat_message(message, conversation_id)
+        return ConversationChatResponse(**result)
+    except HTTPException:
+        raise
+    except ValueError as error:
+        if "No speech" in str(error):
+            raise HTTPException(
+                status_code=422,
+                detail="No speech detected.",
+            ) from error
+        raise HTTPException(
+            status_code=422,
+            detail="Voice audio could not be processed.",
+        ) from error
+    except Exception as error:
+        print(f"Voice chat processing failed: {error}")
+        raise HTTPException(
+            status_code=500,
+            detail="The assistant could not process your voice message.",
+        ) from error
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 @app.post(

@@ -156,3 +156,19 @@ export function sendMessage(
     body: JSON.stringify({ message }),
   });
 }
+
+export async function sendVoiceMessage(
+  conversationId: number,
+  wav: Blob,
+): Promise<ConversationChatResponse> {
+  const bytes = new Uint8Array(await wav.arrayBuffer());
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  const audioBase64 = btoa(binary);
+  return request(`/api/v1/conversations/${conversationId}/voice`, {
+    method: "POST",
+    body: JSON.stringify({ audio_base64: audioBase64 }),
+  });
+}

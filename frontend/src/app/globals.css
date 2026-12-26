@@ -758,6 +758,32 @@ textarea:focus-visible {
   border-top-color: #142018;
 }
 
+.voice-button {
+  display: inline-flex;
+  height: 33px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border: 1px solid rgba(167, 223, 181, 0.22);
+  border-radius: 10px;
+  background: rgba(167, 223, 181, 0.08);
+  color: #a7dfb5;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}
+
+.voice-button.is-recording {
+  border-color: rgba(255, 126, 126, 0.55);
+  background: rgba(255, 126, 126, 0.12);
+  color: #ff9c9c;
+}
+
+.voice-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.38;
+}
+
 .privacy-note {
   margin: 10px 0 0;
   color: #657168;

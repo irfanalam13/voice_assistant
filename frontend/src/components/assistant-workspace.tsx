@@ -20,6 +20,7 @@ import {
   listMessages,
   renameConversation,
   sendMessage,
+  sendVoiceMessage,
 } from "@/lib/api";
 
 type ConnectionState = "checking" | "online" | "offline";
@@ -28,7 +29,7 @@ function Icon({
   name,
   size = 18,
 }: {
-  name: "plus" | "chat" | "edit" | "trash" | "send" | "menu" | "close";
+  name: "plus" | "chat" | "edit" | "trash" | "send" | "menu" | "close" | "mic";
   size?: number;
 }) {
   const paths = {
@@ -49,6 +50,12 @@ function Icon({
     send: <path d="m21 3-7.2 18-3.4-7.4L3 10.2 21 3Zm-10.6 10.6L21 3" />,
     menu: <path d="M4 6h16M4 12h16M4 18h16" />,
     close: <path d="m6 6 12 12M18 6 6 18" />,
+    mic: (
+      <>
+        <rect x="9" y="3" width="6" height="12" rx="3" />
+        <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" />
+      </>
+    ),
   } satisfies Record<typeof name, ReactNode>;
 
   return (
@@ -85,6 +92,83 @@ function formatTime(value: string): string {
   }).format(new Date(value));
 }
 
+function encodeWav(samples: Float32Array, sampleRate: number): Blob {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const writeString = (offset: number, value: string) => {
+    for (let index = 0; index < value.length; index += 1) {
+      view.setUint8(offset + index, value.charCodeAt(index));
+    }
+  };
+
+  writeString(0, "RIFF");
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeString(8, "WAVE");
+  writeString(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(36, "data");
+  view.setUint32(40, samples.length * 2, true);
+
+  let offset = 44;
+  for (const sample of samples) {
+    const clamped = Math.max(-1, Math.min(1, sample));
+    view.setInt16(
+      offset,
+      clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff,
+      true,
+    );
+    offset += 2;
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+async function convertRecordingTo16kWav(blob: Blob): Promise<Blob> {
+  const audioContext = new AudioContext();
+  try {
+    const decoded = await audioContext.decodeAudioData(await blob.arrayBuffer());
+    const targetLength = Math.max(
+      1,
+      Math.ceil(decoded.duration * 16000),
+    );
+    const offlineContext = new OfflineAudioContext(
+      1,
+      targetLength,
+      16000,
+    );
+    const resampledBuffer = offlineContext.createBuffer(
+      1,
+      decoded.length,
+      decoded.sampleRate,
+    );
+    const sourceSamples = resampledBuffer.getChannelData(0);
+    const channels = Array.from(
+      { length: decoded.numberOfChannels },
+      (_, channel) => decoded.getChannelData(channel),
+    );
+    for (let index = 0; index < decoded.length; index += 1) {
+      let mixed = 0;
+      for (const channel of channels) {
+        mixed += channel[index] ?? 0;
+      }
+      sourceSamples[index] = mixed / channels.length;
+    }
+    const source = offlineContext.createBufferSource();
+    source.buffer = resampledBuffer;
+    source.connect(offlineContext.destination);
+    source.start();
+    const rendered = await offlineContext.startRendering();
+    return encodeWav(rendered.getChannelData(0), 16000);
+  } finally {
+    await audioContext.close();
+  }
+}
+
 export default function AssistantWorkspace() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<number | null>(
@@ -104,12 +188,16 @@ export default function AssistantWorkspace() {
     null,
   );
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
 
   const activeConversationRef = useRef<number | null>(null);
   const workspaceRequestRef = useRef(0);
   const messageRequestRef = useRef(0);
   const sendLockRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
 
   const setActiveConversation = useCallback((conversationId: number | null) => {
     if (activeConversationRef.current !== conversationId) {
@@ -348,6 +436,97 @@ export default function AssistantWorkspace() {
     } finally {
       sendLockRef.current = false;
       setIsSending(false);
+    }
+  }
+
+  async function handleRecordedVoice(blob: Blob) {
+    const conversationId = activeConversationRef.current;
+    if (conversationId === null || sendLockRef.current) {
+      return;
+    }
+    sendLockRef.current = true;
+    setIsSending(true);
+    setError(null);
+    try {
+      const wav = await convertRecordingTo16kWav(blob);
+      await sendVoiceMessage(conversationId, wav);
+      if (activeConversationRef.current !== conversationId) {
+        return;
+      }
+      await loadMessages(conversationId);
+      await refreshConversations();
+    } catch (requestError) {
+      if (activeConversationRef.current === conversationId) {
+        setError(getErrorMessage(requestError));
+      }
+    } finally {
+      sendLockRef.current = false;
+      setIsSending(false);
+    }
+  }
+
+  async function handleToggleVoice() {
+    if (isRecordingVoice) {
+      mediaRecorderRef.current?.stop();
+      setIsRecordingVoice(false);
+      return;
+    }
+
+    if (
+      activeConversationRef.current === null ||
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setError(
+        "Voice recording is unavailable in this browser. Use text chat instead.",
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+      });
+      voiceStreamRef.current = stream;
+      voiceChunksRef.current = [];
+      const preferredTypes = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+      ];
+      const mimeType = preferredTypes.find((type) =>
+        MediaRecorder.isTypeSupported(type),
+      );
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          voiceChunksRef.current.push(event.data);
+        }
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(voiceChunksRef.current, {
+          type: recorder.mimeType,
+        });
+        voiceChunksRef.current = [];
+        voiceStreamRef.current?.getTracks().forEach((track) => track.stop());
+        voiceStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        void handleRecordedVoice(blob);
+      };
+      recorder.start();
+      setIsRecordingVoice(true);
+    } catch (requestError) {
+      voiceStreamRef.current?.getTracks().forEach((track) => track.stop());
+      voiceStreamRef.current = null;
+      setError(getErrorMessage(requestError));
     }
   }
 
@@ -673,6 +852,20 @@ export default function AssistantWorkspace() {
                 type="submit"
               >
                 {isSending ? <span className="loader" /> : <Icon name="send" size={17} />}
+              </button>
+              <button
+                aria-label={isRecordingVoice ? "Stop voice recording" : "Start voice recording"}
+                className={`voice-button ${isRecordingVoice ? "is-recording" : ""}`}
+                disabled={
+                  activeConversationId === null ||
+                  connectionState !== "online" ||
+                  isSending
+                }
+                onClick={() => void handleToggleVoice()}
+                type="button"
+              >
+                <Icon name="mic" size={17} />
+                <span>{isRecordingVoice ? "Stop" : "Voice"}</span>
               </button>
             </div>
           </form>

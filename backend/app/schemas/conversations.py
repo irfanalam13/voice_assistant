@@ -56,6 +56,10 @@ class ConversationMessageRequest(BaseModel):
         return value
 
 
+class ConversationVoiceRequest(BaseModel):
+    audio_base64: str = Field(min_length=1)
+
+
 class ConversationResponse(BaseModel):
     id: int
     title: str

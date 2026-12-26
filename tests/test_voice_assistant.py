@@ -37,7 +37,7 @@ def _stub_voice_pipeline(
             raise result
         return result
 
-    def save_message(role, content):
+    def save_message(role, content, conversation_id=DEFAULT_CONVERSATION_ID):
         saved.append((role, content))
         return len(saved)
 
@@ -62,10 +62,18 @@ def _stub_voice_pipeline(
 
     monkeypatch.setattr(assistant, "record_audio", record_audio)
     monkeypatch.setattr(assistant, "transcribe_audio", transcribe_audio)
-    monkeypatch.setattr(assistant, "get_recent_messages", lambda limit: [])
+    monkeypatch.setattr(
+        assistant,
+        "get_recent_messages",
+        lambda limit, conversation_id=DEFAULT_CONVERSATION_ID: [],
+    )
     monkeypatch.setattr(assistant, "save_message", save_message)
     monkeypatch.setattr(assistant, "extract_facts", lambda _: [])
-    monkeypatch.setattr(assistant, "get_total_messages", lambda: len(saved))
+    monkeypatch.setattr(
+        assistant,
+        "get_total_messages",
+        lambda conversation_id=DEFAULT_CONVERSATION_ID: len(saved),
+    )
     monkeypatch.setattr(assistant, "speak", speak)
     monkeypatch.setattr(assistant, "route_request", route_request)
     return saved, routed
@@ -83,15 +91,23 @@ def test_voice_assistant_keeps_default_conversation_call_pattern(monkeypatch):
     )
     monkeypatch.setattr(assistant, "record_audio", lambda *args, **kwargs: "audio.wav")
     monkeypatch.setattr(assistant, "transcribe_audio", lambda _: "Hello Jarvis")
-    monkeypatch.setattr(assistant, "get_recent_messages", lambda limit: [])
+    monkeypatch.setattr(
+        assistant,
+        "get_recent_messages",
+        lambda limit, conversation_id=DEFAULT_CONVERSATION_ID: [],
+    )
 
-    def save_message(role, content):
+    def save_message(role, content, conversation_id=DEFAULT_CONVERSATION_ID):
         saved.append((role, content))
         return len(saved)
 
     monkeypatch.setattr(assistant, "save_message", save_message)
     monkeypatch.setattr(assistant, "extract_facts", lambda _: [])
-    monkeypatch.setattr(assistant, "get_total_messages", lambda: len(saved))
+    monkeypatch.setattr(
+        assistant,
+        "get_total_messages",
+        lambda conversation_id=DEFAULT_CONVERSATION_ID: len(saved),
+    )
     monkeypatch.setattr(assistant, "speak", lambda _: None)
 
     def route_request(
@@ -137,7 +153,7 @@ def test_vad_enabled_uses_smart_capture(monkeypatch):
     monkeypatch.setattr(
         assistant,
         "_process_recorded_audio",
-        lambda path: "processed",
+        lambda path, conversation_id=DEFAULT_CONVERSATION_ID: "processed",
     )
     monkeypatch.setattr(assistant, "_speak_response", lambda response: None)
 
@@ -160,7 +176,7 @@ def test_vad_disabled_uses_fixed_duration_capture(monkeypatch):
     monkeypatch.setattr(
         assistant,
         "_process_recorded_audio",
-        lambda path: "processed",
+        lambda path, conversation_id=DEFAULT_CONVERSATION_ID: "processed",
     )
 
     assert assistant._process_voice_turn(duration=7) == "processed"
@@ -219,6 +235,194 @@ def test_no_speech_capture_does_not_persist_messages(monkeypatch):
     monkeypatch.setattr(assistant, "_speak_response", lambda response: None)
 
     assert assistant._process_voice_turn(duration=5) == assistant.NO_SPEECH_RESPONSE
+
+
+def test_terminal_list_and_create_commands(monkeypatch):
+    conversations = [
+        {
+            "id": DEFAULT_CONVERSATION_ID,
+            "title": "Imported History",
+            "updated_at": "2026-01-01",
+        }
+    ]
+    monkeypatch.setattr(
+        assistant,
+        "list_conversations",
+        lambda limit=50: conversations,
+    )
+
+    handled, active = assistant._process_terminal_command(
+        ":list",
+        DEFAULT_CONVERSATION_ID,
+    )
+    assert handled is True
+    assert active == DEFAULT_CONVERSATION_ID
+
+    monkeypatch.setattr(
+        assistant,
+        "create_conversation",
+        lambda title=None: {
+            "id": 7,
+            "title": title or "New Conversation",
+        },
+    )
+    handled, active = assistant._process_terminal_command(
+        ":new Project Chat",
+        DEFAULT_CONVERSATION_ID,
+    )
+    assert handled is True
+    assert active == 7
+
+
+def test_terminal_use_rename_and_invalid_commands(monkeypatch):
+    monkeypatch.setattr(
+        assistant,
+        "get_conversation",
+        lambda conversation_id: (
+            {"id": conversation_id, "title": "Project"}
+            if conversation_id == 4
+            else None
+        ),
+    )
+    monkeypatch.setattr(
+        assistant,
+        "rename_conversation",
+        lambda conversation_id, title: {
+            "id": conversation_id,
+            "title": title,
+        },
+    )
+
+    handled, active = assistant._process_terminal_command(":use 4", 1)
+    assert handled is True
+    assert active == 4
+
+    handled, active = assistant._process_terminal_command(
+        ":rename 4 Renamed Project",
+        4,
+    )
+    assert handled is True
+    assert active == 4
+
+    handled, active = assistant._process_terminal_command(":use nope", 4)
+    assert handled is True
+    assert active == 4
+
+
+def test_terminal_delete_confirmation_declined(monkeypatch):
+    monkeypatch.setattr(
+        assistant,
+        "get_conversation",
+        lambda conversation_id: {
+            "id": conversation_id,
+            "title": "Project",
+        },
+    )
+    monkeypatch.setattr(
+        assistant,
+        "delete_conversation",
+        lambda conversation_id: pytest.fail(
+            "Declined deletion must not call delete."
+        ),
+    )
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+
+    handled, active = assistant._process_terminal_command(":delete 4", 4)
+
+    assert handled is True
+    assert active == 4
+
+
+def test_terminal_delete_confirmed_switches_to_default(monkeypatch):
+    monkeypatch.setattr(
+        assistant,
+        "get_conversation",
+        lambda conversation_id: {
+            "id": conversation_id,
+            "title": "Project",
+        },
+    )
+    monkeypatch.setattr(
+        assistant,
+        "delete_conversation",
+        lambda conversation_id: True,
+    )
+    monkeypatch.setattr("builtins.input", lambda prompt: "yes")
+
+    handled, active = assistant._process_terminal_command(":delete 4", 4)
+
+    assert handled is True
+    assert active == DEFAULT_CONVERSATION_ID
+
+
+def test_terminal_default_deletion_is_protected(monkeypatch):
+    deleted = []
+    monkeypatch.setattr(
+        assistant,
+        "delete_conversation",
+        lambda conversation_id: deleted.append(conversation_id),
+    )
+
+    handled, active = assistant._process_terminal_command(
+        ":delete 1",
+        DEFAULT_CONVERSATION_ID,
+    )
+
+    assert handled is True
+    assert active == DEFAULT_CONVERSATION_ID
+    assert deleted == []
+
+
+def test_recorded_audio_pipeline_uses_active_conversation(monkeypatch):
+    history_calls = []
+    save_calls = []
+    route_calls = []
+    monkeypatch.setattr(
+        assistant,
+        "transcribe_audio",
+        lambda path: "Hello in session",
+    )
+    monkeypatch.setattr(
+        assistant,
+        "get_recent_messages",
+        lambda limit, conversation_id: (
+            history_calls.append((limit, conversation_id)) or []
+        ),
+    )
+    monkeypatch.setattr(
+        assistant,
+        "save_message",
+        lambda role, content, conversation_id: (
+            save_calls.append((role, content, conversation_id))
+            or (100 if role == "user" else 101)
+        ),
+    )
+    monkeypatch.setattr(assistant, "extract_facts", lambda text: [])
+    monkeypatch.setattr(
+        assistant,
+        "route_request",
+        lambda question, *, history, current_message_id, conversation_id: (
+            route_calls.append((question, conversation_id))
+            or {"status": "NOT_PERSONAL", "response": "Session reply"}
+        ),
+    )
+    monkeypatch.setattr(
+        assistant,
+        "get_total_messages",
+        lambda conversation_id: 2,
+    )
+    monkeypatch.setattr(assistant, "_speak_response", lambda response: None)
+
+    assert (
+        assistant._process_recorded_audio("audio.wav", conversation_id=7)
+        == "Session reply"
+    )
+    assert history_calls == [(10, 7)]
+    assert save_calls == [
+        ("user", "Hello in session", 7),
+        ("assistant", "Session reply", 7),
+    ]
+    assert route_calls == [("Hello in session", 7)]
 
 
 def test_empty_transcription_does_not_save_empty_messages(monkeypatch):
