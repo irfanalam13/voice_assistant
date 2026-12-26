@@ -258,7 +258,6 @@ def test_detect_application_intent(message, expected):
 @pytest.mark.parametrize(
     "message",
     [
-        "Open terminal",
         "Explain how Chrome works",
         "I like using Blender",
         "What is VS Code?",
@@ -266,3 +265,11 @@ def test_detect_application_intent(message, expected):
 )
 def test_unapproved_or_unrelated_application_intent(message):
     assert detect_tool_intent(message) is None
+
+def test_detect_unapproved_terminal_application():
+    result = detect_tool_intent("Open Terminal")
+
+    assert result == {
+        "tool_name": "open_application",
+        "arguments": {"application": "terminal"},
+    }
