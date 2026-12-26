@@ -50,6 +50,8 @@ from backend.app.schemas.reminders import (
     ReminderCreateRequest,
     ReminderResponse,
     ReminderUpdateRequest,
+    ReminderClaimResponse,
+    ReminderRetryRequest,
 )
 from backend.app.services.chat import process_chat_message
 
@@ -168,6 +170,29 @@ def cancel_reminder_endpoint(reminder_id: Annotated[int, Path(gt=0)]) -> Reminde
 @app.post("/api/v1/reminders/{reminder_id}/delivered", response_model=ReminderResponse)
 def deliver_reminder_endpoint(reminder_id: Annotated[int, Path(gt=0)]) -> ReminderResponse:
     reminder = reminders.claim_delivered(reminder_id)
+    if reminder is None:
+        raise HTTPException(status_code=404, detail="Reminder not found.")
+    return ReminderResponse(**reminder)
+
+
+@app.post("/api/v1/reminders/{reminder_id}/claim", response_model=ReminderClaimResponse)
+def claim_reminder_endpoint(reminder_id: Annotated[int, Path(gt=0)]) -> ReminderClaimResponse:
+    result = reminders.claim_reminder_delivery(reminder_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Reminder not found.")
+    return ReminderClaimResponse(
+        reminder=ReminderResponse(**result["reminder"]),
+        claimed=result["claimed"],
+        reason=result["reason"],
+    )
+
+
+@app.post("/api/v1/reminders/{reminder_id}/retry", response_model=ReminderResponse)
+def retry_reminder_endpoint(
+    reminder_id: Annotated[int, Path(gt=0)],
+    request: ReminderRetryRequest,
+) -> ReminderResponse:
+    reminder = reminders.retry_reminder_delivery(reminder_id, request.delivered_at)
     if reminder is None:
         raise HTTPException(status_code=404, detail="Reminder not found.")
     return ReminderResponse(**reminder)

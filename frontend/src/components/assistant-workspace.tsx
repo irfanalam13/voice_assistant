@@ -30,13 +30,19 @@ import {
   listReminders,
   listDueReminders,
   cancelReminder,
-  markReminderDelivered,
+  claimReminderDelivery,
+  retryReminderDelivery,
   createReminder,
   updateReminder,
   type AssistantTask,
   type AssistantReminder,
 } from "@/lib/api";
 import { formatUtcForZone, zonedDateTimeToUtc } from "@/lib/timezone";
+import {
+  notificationPermissionStatus,
+  notifyWithApi,
+  withReminderLock,
+} from "@/lib/reminder_delivery";
 
 type ConnectionState = "checking" | "online" | "offline";
 
@@ -224,6 +230,8 @@ export default function AssistantWorkspace() {
   const [reminderFilter, setReminderFilter] = useState<
     "upcoming" | "due" | "delivered"
   >("upcoming");
+  const [notificationStatus, setNotificationStatus] =
+    useState("unsupported");
 
   const activeConversationRef = useRef<number | null>(null);
   const workspaceRequestRef = useRef(0);
@@ -411,27 +419,51 @@ export default function AssistantWorkspace() {
   }, [showReminders, refreshReminders]);
 
   useEffect(() => {
+    const notificationApi =
+      typeof window.Notification === "function" ? window.Notification : undefined;
+    queueMicrotask(() => {
+      setNotificationStatus(
+        notificationPermissionStatus(
+          notificationApi
+            ? { permission: notificationApi.permission, Notification: notificationApi }
+            : undefined,
+        ),
+      );
+    });
+
     const pollDue = async () => {
+      const status = notificationPermissionStatus(
+        notificationApi
+          ? { permission: notificationApi.permission, Notification: notificationApi }
+          : undefined,
+      );
+      queueMicrotask(() => setNotificationStatus(status));
+      if (status !== "granted") return;
       try {
         const due = await listDueReminders();
         for (const reminder of due) {
-          const deliveredKey = `irru-delivered-${reminder.id}`;
-          if (window.localStorage.getItem(deliveredKey)) continue;
-          window.localStorage.setItem(deliveredKey, "1");
-          try {
-            const delivered = await markReminderDelivered(reminder.id);
-            if (
-              "Notification" in window &&
-              Notification.permission === "granted"
-            ) {
-              new Notification(delivered.title, {
-                body: delivered.description || "IRRU reminder",
-              });
+          await withReminderLock(window, `reminder-${reminder.id}`, async () => {
+            if (!notificationApi) return;
+            const claim = await claimReminderDelivery(reminder.id);
+            if (!claim.claimed) return;
+            try {
+              notifyWithApi(
+                {
+                  permission: notificationApi.permission,
+                  Notification: notificationApi,
+                },
+                claim.reminder.title,
+                { body: claim.reminder.description || "IRRU reminder" },
+              );
+            } catch {
+              if (claim.reminder.delivered_at) {
+                await retryReminderDelivery(
+                  reminder.id,
+                  claim.reminder.delivered_at,
+                );
+              }
             }
-          } catch (requestError) {
-            window.localStorage.removeItem(deliveredKey);
-            throw requestError;
-          }
+          });
         }
         await refreshReminders();
       } catch (requestError) {
@@ -952,14 +984,31 @@ export default function AssistantWorkspace() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    if ("Notification" in window) {
-                      void Notification.requestPermission();
+                  disabled={notificationStatus !== "default"}
+                  onClick={async () => {
+                    if (
+                      notificationStatus === "default" &&
+                      typeof window.Notification?.requestPermission === "function"
+                    ) {
+                      await Notification.requestPermission();
+                      setNotificationStatus(
+                        notificationPermissionStatus({
+                          permission: Notification.permission,
+                          Notification,
+                        }),
+                      );
                     }
                   }}
                 >
-                  Enable notifications
+                  {notificationStatus === "granted"
+                    ? "Notifications enabled"
+                    : notificationStatus === "denied"
+                      ? "Notifications denied"
+                      : notificationStatus === "unsupported"
+                        ? "Notifications unsupported"
+                        : "Enable notifications"}
                 </button>
+                <small>Notification status: {notificationStatus}</small>
               </div>
               <div className="task-filter">
                 {(["upcoming", "due", "delivered"] as const).map((filter) => (
@@ -992,12 +1041,14 @@ export default function AssistantWorkspace() {
                               formatUtcForZone(reminder.due_at, irruTimezone),
                             );
                             if (localDue === null) return;
+                            if (!localDue.trim()) {
+                              setError("Reminder deadline cannot be cleared.");
+                              return;
+                            }
                             try {
                               await updateReminder(reminder.id, {
                                 title: title.trim(),
-                                due_at: localDue
-                                  ? zonedDateTimeToUtc(localDue, irruTimezone)
-                                  : null,
+                                due_at: zonedDateTimeToUtc(localDue, irruTimezone),
                               });
                               await refreshReminders();
                             } catch (requestError) {

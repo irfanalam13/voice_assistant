@@ -297,3 +297,27 @@ export function markReminderDelivered(
     method: "POST",
   });
 }
+
+export type ReminderClaim = {
+  reminder: AssistantReminder;
+  claimed: boolean;
+  reason: string | null;
+};
+
+export function claimReminderDelivery(
+  reminderId: number,
+): Promise<ReminderClaim> {
+  return request(`/api/v1/reminders/${reminderId}/claim`, {
+    method: "POST",
+  });
+}
+
+export function retryReminderDelivery(
+  reminderId: number,
+  deliveredAt: string,
+): Promise<AssistantReminder> {
+  return request(`/api/v1/reminders/${reminderId}/retry`, {
+    method: "POST",
+    body: JSON.stringify({ delivered_at: deliveredAt }),
+  });
+}

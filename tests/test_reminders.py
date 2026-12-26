@@ -69,3 +69,41 @@ def test_concurrent_delivery_claims(reminder_db):
     delivered = [item for item in results if item and item["status"] == "delivered"]
     assert len(delivered) == 2
     assert len({item["delivered_at"] for item in delivered}) == 1
+
+
+def test_claim_result_distinguishes_claimed_and_already_delivered(reminder_db):
+    reminder = reminders.create_reminder(
+        "Claim result",
+        due_at="2020-01-01T10:00:00+00:00",
+    )
+    first = reminders.claim_reminder_delivery(reminder["id"])
+    second = reminders.claim_reminder_delivery(reminder["id"])
+    assert first["claimed"] is True
+    assert second["claimed"] is False
+    assert second["reason"] == "already_delivered"
+
+
+def test_failed_delivery_retry(reminder_db):
+    reminder = reminders.create_reminder(
+        "Retry",
+        due_at="2020-01-01T10:00:00+00:00",
+    )
+    claim = reminders.claim_reminder_delivery(reminder["id"])
+    retried = reminders.retry_reminder_delivery(
+        reminder["id"],
+        claim["reminder"]["delivered_at"],
+    )
+    assert retried["status"] == "pending"
+    assert retried["delivered_at"] is None
+
+
+def test_cancelled_during_polling_cannot_be_claimed(reminder_db):
+    reminder = reminders.create_reminder(
+        "Cancel race",
+        due_at="2020-01-01T10:00:00+00:00",
+    )
+    assert reminders.due_reminders("2020-01-01T11:00:00+00:00")
+    reminders.cancel_reminder(reminder["id"])
+    claim = reminders.claim_reminder_delivery(reminder["id"])
+    assert claim["claimed"] is False
+    assert claim["reason"] == "not_pending"

@@ -43,3 +43,49 @@ def test_reminder_api_validation(tmp_path, monkeypatch):
 
     missing = client.get("/api/v1/reminders/999")
     assert missing.status_code == 404
+
+
+def test_reminder_claim_distinguishes_new_and_already_claimed(tmp_path, monkeypatch):
+    monkeypatch.setattr(memory, "DATABASE_PATH", tmp_path / "reminder-claim.db")
+    created = client.post(
+        "/api/v1/reminders",
+        json={"title": "Claim", "due_at": "2020-01-01T10:00:00+00:00"},
+    )
+    reminder_id = created.json()["id"]
+    first = client.post(f"/api/v1/reminders/{reminder_id}/claim")
+    second = client.post(f"/api/v1/reminders/{reminder_id}/claim")
+    assert first.status_code == 200
+    assert first.json()["claimed"] is True
+    assert second.status_code == 200
+    assert second.json()["claimed"] is False
+    assert second.json()["reason"] == "already_delivered"
+
+
+def test_failed_delivery_can_be_retried(tmp_path, monkeypatch):
+    monkeypatch.setattr(memory, "DATABASE_PATH", tmp_path / "reminder-retry.db")
+    created = client.post(
+        "/api/v1/reminders",
+        json={"title": "Retry", "due_at": "2020-01-01T10:00:00+00:00"},
+    )
+    reminder_id = created.json()["id"]
+    claim = client.post(f"/api/v1/reminders/{reminder_id}/claim").json()
+    retried = client.post(
+        f"/api/v1/reminders/{reminder_id}/retry",
+        json={"delivered_at": claim["reminder"]["delivered_at"]},
+    )
+    assert retried.status_code == 200
+    assert retried.json()["status"] == "pending"
+    assert retried.json()["delivered_at"] is None
+
+
+def test_reminder_due_at_cannot_be_cleared(tmp_path, monkeypatch):
+    monkeypatch.setattr(memory, "DATABASE_PATH", tmp_path / "reminder-clear.db")
+    created = client.post(
+        "/api/v1/reminders",
+        json={"title": "No clear", "due_at": "2027-12-26T10:00:00+00:00"},
+    )
+    response = client.patch(
+        f"/api/v1/reminders/{created.json()['id']}",
+        json={"due_at": None},
+    )
+    assert response.status_code == 422

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 ReminderStatus = Literal["pending", "delivered", "cancelled"]
@@ -34,6 +34,12 @@ class ReminderUpdateRequest(BaseModel):
     due_at: datetime | None = None
     status: ReminderStatus | None = None
 
+    @model_validator(mode="after")
+    def reject_cleared_due_at(self):
+        if "due_at" in self.model_fields_set and self.due_at is None:
+            raise ValueError("Reminder due_at cannot be cleared; provide a timezone-aware due date.")
+        return self
+
     @field_validator("due_at")
     @classmethod
     def validate_due_at(cls, value: datetime | None) -> datetime | None:
@@ -51,3 +57,13 @@ class ReminderResponse(BaseModel):
     created_at: str
     updated_at: str
     delivered_at: str | None
+
+
+class ReminderClaimResponse(BaseModel):
+    reminder: ReminderResponse
+    claimed: bool
+    reason: str | None = None
+
+
+class ReminderRetryRequest(BaseModel):
+    delivered_at: str = Field(min_length=1)

@@ -186,7 +186,7 @@ def due_reminders(now: str | datetime | None = None) -> list[dict]:
     return [dict(row) for row in rows]
 
 
-def claim_delivered(reminder_id: int) -> dict | None:
+def claim_reminder_delivery(reminder_id: int) -> dict | None:
     _validate_id(reminder_id)
     initialize_reminders()
     connection = get_connection()
@@ -202,10 +202,10 @@ def claim_delivered(reminder_id: int) -> dict | None:
         reminder = dict(row)
         if reminder["status"] == "delivered":
             connection.commit()
-            return reminder
+            return {"reminder": reminder, "claimed": False, "reason": "already_delivered"}
         if reminder["status"] != "pending":
             connection.commit()
-            return reminder
+            return {"reminder": reminder, "claimed": False, "reason": "not_pending"}
         delivered_at = _now()
         cursor = connection.execute(
             """
@@ -220,14 +220,52 @@ def claim_delivered(reminder_id: int) -> dict | None:
             row = connection.execute(
                 "SELECT * FROM reminders WHERE id = ?", (reminder_id,)
             ).fetchone()
-            return dict(row) if row else None
+            return (
+                {"reminder": dict(row), "claimed": False, "reason": "already_claimed"}
+                if row else None
+            )
         connection.commit()
         row = connection.execute(
             "SELECT * FROM reminders WHERE id = ?", (reminder_id,)
         ).fetchone()
-        return dict(row) if row else None
+        return (
+            {"reminder": dict(row), "claimed": True, "reason": None}
+            if row else None
+        )
     except Exception:
         connection.rollback()
         raise
     finally:
         connection.close()
+
+
+def claim_delivered(reminder_id: int) -> dict | None:
+    """Backward-compatible helper returning the reminder record."""
+    result = claim_reminder_delivery(reminder_id)
+    return result["reminder"] if result else None
+
+
+def retry_reminder_delivery(reminder_id: int, delivered_at: str) -> dict | None:
+    _validate_id(reminder_id)
+    if not isinstance(delivered_at, str) or not delivered_at:
+        raise ValueError("The delivery claim timestamp is required.")
+    initialize_reminders()
+    with _database() as connection:
+        row = connection.execute(
+            "SELECT * FROM reminders WHERE id = ?", (reminder_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        reminder = dict(row)
+        if reminder["status"] != "delivered" or reminder["delivered_at"] != delivered_at:
+            return reminder
+        now = _now()
+        connection.execute(
+            """
+            UPDATE reminders
+            SET status = 'pending', delivered_at = NULL, updated_at = ?
+            WHERE id = ? AND status = 'delivered' AND delivered_at = ?
+            """,
+            (now, reminder_id, delivered_at),
+        )
+    return get_reminder(reminder_id)

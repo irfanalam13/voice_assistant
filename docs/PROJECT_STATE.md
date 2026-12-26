@@ -44,6 +44,10 @@ API endpoints:
 - `PATCH /api/v1/reminders/{id}` — update
 - `POST /api/v1/reminders/{id}/cancel` — cancel
 - `POST /api/v1/reminders/{id}/delivered` — atomically claim delivery
+- `POST /api/v1/reminders/{id}/claim` — atomically claim and report whether
+  this caller made the new claim
+- `POST /api/v1/reminders/{id}/retry` — restore a matching failed claim to
+  pending
 
 The frontend reminder panel supports create/edit/cancel and upcoming, due,
 and delivered views. It requests browser notification permission explicitly
@@ -54,6 +58,25 @@ while backend delivery remains the authoritative idempotent claim.
 
 No reminders are mixed with task deadlines, and no recurring reminders,
 Redis, Celery, or cloud services are used.
+
+### Milestone 2.1 delivery reliability
+
+Notification permission is not requested repeatedly; denied/default/
+unsupported states are shown in the reminder panel. Reminders are not claimed
+unless notification permission is granted and the browser API is available.
+An atomic claim distinguishes a new claim from an already-delivered reminder.
+If notification construction fails after a claim, the matching claim is reset
+to pending for retry. The existing SQLite statuses remain
+`pending/delivered/cancelled`; separate failed/claimed states are unnecessary
+because claim identity is returned atomically and retry uses the claim
+timestamp.
+
+Browser tabs coordinate with Web Locks when available. Broadcast/local-storage
+coordination is a fallback, not the sole safety mechanism. Backend claim
+idempotency remains authoritative. Clearing `due_at` is unsupported and the
+frontend prevents sending null.
+
+Browser notifications cannot be delivered while the frontend is closed.
 
 ## Project goal
 
