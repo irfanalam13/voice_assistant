@@ -11,13 +11,16 @@ def pcm_frame(marker: int) -> bytes:
 
 
 class FakeStream:
-    def __init__(self, frames):
+    def __init__(self, frames, clock=None):
         self.frames = list(frames)
         self.closed = False
+        self.clock = clock
 
     def read(self, frames):
         assert frames == recorder.FRAME_SAMPLES
         marker = self.frames.pop(0)
+        if self.clock is not None:
+            self.clock.advance()
         return (
             np.frombuffer(pcm_frame(marker), dtype=np.int16).reshape(-1, 1),
             False,
@@ -33,15 +36,20 @@ class MarkerVad:
         return int(np.frombuffer(frame, dtype=np.int16)[0]) == 1
 
 
-def ticking_clock(step=0.03):
-    elapsed = [0.0]
+class FrameClock:
+    def __init__(self, frame_seconds=0.03):
+        self.elapsed = 0.0
+        self.frame_seconds = frame_seconds
 
-    def now():
-        value = elapsed[0]
-        elapsed[0] += step
-        return value
+    def now(self):
+        return self.elapsed
 
-    return now
+    def advance(self):
+        self.elapsed += self.frame_seconds
+
+
+def frame_clock():
+    return FrameClock()
 
 
 def settings(**overrides):
@@ -59,7 +67,8 @@ def settings(**overrides):
 
 
 def test_speech_start_is_captured_and_pre_roll_is_preserved(tmp_path):
-    stream = FakeStream([0, 0, 1, 1, 0])
+    clock = frame_clock()
+    stream = FakeStream([7, 8, 1, 1, 0], clock)
     output = tmp_path / "capture.wav"
 
     captured, _ = recorder._capture_until_silence(
@@ -67,20 +76,22 @@ def test_speech_start_is_captured_and_pre_roll_is_preserved(tmp_path):
         MarkerVad(),
         settings(pre_roll_ms=60, silence_duration_ms=30),
         output,
-        monotonic=ticking_clock(),
+        monotonic=clock.now,
     )
 
     assert captured == output
-    assert output.is_file()
-    assert output.stat().st_size > 44
-
-    audio, sample_rate = recorder.sf.read(output)
+    audio, sample_rate = recorder.sf.read(output, dtype="int16")
     assert sample_rate == recorder.SAMPLE_RATE
-    assert len(audio) >= recorder.FRAME_SAMPLES * 3
+    frames = [
+        int(np.frombuffer(frame.tobytes(), dtype=np.int16)[0])
+        for frame in np.split(audio, len(audio) // recorder.FRAME_SAMPLES)
+    ]
+    assert frames == [7, 8, 1, 1, 0]
 
 
 def test_silence_before_speech_does_not_create_recording(tmp_path):
-    stream = FakeStream([0, 0, 1, 0])
+    clock = frame_clock()
+    stream = FakeStream([0, 0, 1, 0], clock)
     output = tmp_path / "capture.wav"
 
     with pytest.raises(recorder.NoSpeechError):
@@ -89,58 +100,70 @@ def test_silence_before_speech_does_not_create_recording(tmp_path):
             MarkerVad(),
             settings(wait_for_speech_seconds=0.06),
             output,
-            monotonic=ticking_clock(),
+            monotonic=clock.now,
         )
 
     assert not output.exists()
 
 
 def test_short_pause_does_not_end_sentence(tmp_path):
-    stream = FakeStream([1, 0, 1, 0])
+    clock = frame_clock()
+    stream = FakeStream([1, 0, 0, 1, 0, 0, 0], clock)
     output = tmp_path / "pause.wav"
 
     recorder._capture_until_silence(
         stream,
         MarkerVad(),
-        settings(silence_duration_ms=30),
+        settings(silence_duration_ms=90, min_speech_ms=60),
         output,
-        monotonic=ticking_clock(),
+        monotonic=clock.now,
     )
 
-    assert output.is_file()
+    audio, sample_rate = recorder.sf.read(output, dtype="int16")
+    assert sample_rate == recorder.SAMPLE_RATE
+    frame_markers = [
+        int(np.unique(frame)[0])
+        for frame in np.split(audio, len(audio) // recorder.FRAME_SAMPLES)
+    ]
+    assert frame_markers == [1, 0, 0, 1, 0, 0, 0]
 
 
 def test_trailing_silence_ends_capture(tmp_path):
-    stream = FakeStream([1, 0])
+    clock = frame_clock()
+    stream = FakeStream([1, 0], clock)
 
     recorder._capture_until_silence(
         stream,
         MarkerVad(),
         settings(silence_duration_ms=30),
         tmp_path / "trailing.wav",
-        monotonic=ticking_clock(),
+        monotonic=clock.now,
     )
 
     assert stream.frames == []
 
 
 def test_maximum_duration_is_enforced(tmp_path):
-    stream = FakeStream([1] * 100)
+    clock = frame_clock()
+    stream = FakeStream([1] * 100, clock)
+    settings_under_test = settings(max_recording_seconds=1)
 
     captured, timings = recorder._capture_until_silence(
         stream,
         MarkerVad(),
-        settings(max_recording_seconds=1),
+        settings_under_test,
         tmp_path / "maximum.wav",
-        monotonic=ticking_clock(),
+        monotonic=clock.now,
     )
 
     assert captured.is_file()
-    assert timings["recorded_frames"] <= 34
+    recorded_duration = timings["recorded_frames"] * 0.03
+    assert abs(recorded_duration - settings_under_test.max_recording_seconds) <= 0.03
 
 
 def test_wait_for_speech_timeout_is_enforced(tmp_path):
-    stream = FakeStream([0] * 100)
+    clock = frame_clock()
+    stream = FakeStream([0] * 100, clock)
 
     with pytest.raises(recorder.NoSpeechError, match="wait timeout"):
         recorder._capture_until_silence(
@@ -148,12 +171,13 @@ def test_wait_for_speech_timeout_is_enforced(tmp_path):
             MarkerVad(),
             settings(wait_for_speech_seconds=1),
             tmp_path / "waiting.wav",
-            monotonic=ticking_clock(),
+            monotonic=clock.now,
         )
 
 
 def test_too_short_speech_is_rejected(tmp_path):
-    stream = FakeStream([1, 0])
+    clock = frame_clock()
+    stream = FakeStream([1, 0], clock)
 
     with pytest.raises(recorder.NoSpeechError, match="too short"):
         recorder._capture_until_silence(
@@ -161,7 +185,7 @@ def test_too_short_speech_is_rejected(tmp_path):
             MarkerVad(),
             settings(min_speech_ms=60, silence_duration_ms=30),
             tmp_path / "short.wav",
-            monotonic=ticking_clock(),
+            monotonic=clock.now,
         )
 
 

@@ -168,6 +168,12 @@ def _capture_until_silence(
             raise NoSpeechError("No speech detected before the wait timeout.")
 
         samples, overflowed = stream.read(FRAME_SAMPLES)
+        if (
+            started
+            and speech_started is not None
+            and monotonic() - speech_started >= settings.max_recording_seconds
+        ):
+            break
         if overflowed:
             print("Warning: Microphone input overflowed.")
         if len(samples) != FRAME_SAMPLES:

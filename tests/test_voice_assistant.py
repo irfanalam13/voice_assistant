@@ -2,6 +2,8 @@ from app import assistant
 from app.memory import DEFAULT_CONVERSATION_ID
 from types import SimpleNamespace
 
+import pytest
+
 
 def _stub_voice_pipeline(
     monkeypatch,
@@ -113,6 +115,110 @@ def test_voice_assistant_keeps_default_conversation_call_pattern(monkeypatch):
         ("assistant", "Hello!"),
     ]
     assert routed["conversation_id"] == DEFAULT_CONVERSATION_ID
+
+
+def test_vad_enabled_uses_smart_capture(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        assistant,
+        "AUDIO_SETTINGS",
+        SimpleNamespace(vad_enabled=True),
+    )
+    monkeypatch.setattr(
+        assistant,
+        "record_until_silence",
+        lambda path: calls.append(("smart", path)) or "smart.wav",
+    )
+    monkeypatch.setattr(
+        assistant,
+        "record_audio",
+        lambda *args, **kwargs: calls.append(("fixed", args, kwargs)),
+    )
+    monkeypatch.setattr(
+        assistant,
+        "_process_recorded_audio",
+        lambda path: "processed",
+    )
+    monkeypatch.setattr(assistant, "_speak_response", lambda response: None)
+
+    assert assistant._process_voice_turn(duration=5) == "processed"
+    assert calls == [("smart", "/tmp/jarvis-live-input.wav")]
+
+
+def test_vad_disabled_uses_fixed_duration_capture(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        assistant,
+        "AUDIO_SETTINGS",
+        SimpleNamespace(vad_enabled=False),
+    )
+    monkeypatch.setattr(
+        assistant,
+        "record_audio",
+        lambda path, duration: calls.append((path, duration)) or "fixed.wav",
+    )
+    monkeypatch.setattr(
+        assistant,
+        "_process_recorded_audio",
+        lambda path: "processed",
+    )
+
+    assert assistant._process_voice_turn(duration=7) == "processed"
+    assert calls == [("/tmp/jarvis-live-input.wav", 7)]
+
+
+def test_no_speech_error_returns_prompt_without_processing(monkeypatch):
+    monkeypatch.setattr(
+        assistant,
+        "AUDIO_SETTINGS",
+        SimpleNamespace(vad_enabled=True),
+    )
+    monkeypatch.setattr(
+        assistant,
+        "record_until_silence",
+        lambda path: (_ for _ in ()).throw(
+            assistant.NoSpeechError("wait timeout")
+        ),
+    )
+    monkeypatch.setattr(
+        assistant,
+        "_process_recorded_audio",
+        lambda path: pytest.fail("No-speech audio must not be processed."),
+    )
+    spoken = []
+    monkeypatch.setattr(
+        assistant,
+        "_speak_response",
+        lambda response: spoken.append(response),
+    )
+
+    assert assistant._process_voice_turn(duration=5) == assistant.NO_SPEECH_RESPONSE
+    assert spoken == [assistant.NO_SPEECH_RESPONSE]
+
+
+def test_no_speech_capture_does_not_persist_messages(monkeypatch):
+    monkeypatch.setattr(
+        assistant,
+        "AUDIO_SETTINGS",
+        SimpleNamespace(vad_enabled=True),
+    )
+    monkeypatch.setattr(
+        assistant,
+        "record_until_silence",
+        lambda path: (_ for _ in ()).throw(
+            assistant.NoSpeechError("no speech")
+        ),
+    )
+    monkeypatch.setattr(
+        assistant,
+        "save_message",
+        lambda *args, **kwargs: pytest.fail(
+            "No-speech capture must not persist messages."
+        ),
+    )
+    monkeypatch.setattr(assistant, "_speak_response", lambda response: None)
+
+    assert assistant._process_voice_turn(duration=5) == assistant.NO_SPEECH_RESPONSE
 
 
 def test_empty_transcription_does_not_save_empty_messages(monkeypatch):
