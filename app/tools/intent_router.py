@@ -1,5 +1,7 @@
 import re
 
+from app.tools.task_intents import detect_task_intent
+
 
 DATETIME_PATTERNS = [
     r"\bwhat time is it\b",
@@ -182,6 +184,10 @@ def detect_tool_intent(message: str) -> dict | None:
 
     if not isinstance(message, str) or not message.strip():
         return None
+
+    task_intent = detect_task_intent(message)
+    if task_intent is not None:
+        return task_intent
 
     normalized = message.lower().strip()
 

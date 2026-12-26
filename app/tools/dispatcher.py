@@ -17,6 +17,13 @@ def handle_tool_request(message: str) -> dict | None:
     tool_name = intent["tool_name"]
     arguments = intent["arguments"]
 
+    if tool_name == "task_needs_clarification":
+        return {
+            "status": "NEEDS_CLARIFICATION",
+            "tool_name": tool_name,
+            "response": arguments["message"],
+        }
+
     try:
         result = execute_tool(tool_name, arguments)
 

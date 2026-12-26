@@ -43,6 +43,39 @@ def build_tool_response(tool_result: dict) -> str:
             f"(timezone: {result['timezone']})."
         )
 
+    if tool_name == "task_create":
+        task = tool_result["result"]
+        return f"Created task #{task['id']}: {task['title']}."
+
+    if tool_name == "task_list":
+        task_list = tool_result["result"]
+        if not task_list:
+            return "There are no matching tasks."
+        lines = [
+            f"{task['id']}. {task['title']} "
+            f"[{task['status']}, {task['priority']}]"
+            for task in task_list
+        ]
+        return "Tasks:\n" + "\n".join(lines)
+
+    if tool_name == "task_get":
+        task = tool_result["result"]
+        if task is None:
+            return "Task not found."
+        return (
+            f"Task #{task['id']}: {task['title']} "
+            f"[{task['status']}, {task['priority']}]"
+        )
+
+    if tool_name in {"task_update", "task_complete"}:
+        task = tool_result["result"]
+        if task is None:
+            return "Task not found."
+        return f"Updated task #{task['id']}: {task['title']}."
+
+    if tool_name == "task_delete":
+        return "Task deleted."
+
     return "The tool completed successfully."
 
 
@@ -100,6 +133,11 @@ def route_request(
         tool_result = handle_tool_request(question)
 
         if tool_result is not None:
+            if tool_result["status"] == "NEEDS_CLARIFICATION":
+                return {
+                    "status": "NEEDS_CLARIFICATION",
+                    "response": tool_result["response"],
+                }
             if tool_result["status"] == "SUCCESS":
                 response = build_tool_response(tool_result)
 
@@ -113,7 +151,7 @@ def route_request(
             return {
                 "status": "TOOL_ERROR",
                 "response": (
-                    "I couldn't complete that calculation: "
+                    "I couldn't complete that request: "
                     f"{tool_result['error']}"
                 ),
                 "tool_name": tool_result["tool_name"],

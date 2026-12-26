@@ -21,6 +21,18 @@ export type ConversationChatResponse = {
   conversation_id: number;
 };
 
+export type AssistantTask = {
+  id: number;
+  title: string;
+  description: string;
+  status: "pending" | "in_progress" | "completed" | "cancelled";
+  priority: "low" | "medium" | "high" | "urgent";
+  due_at: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+};
+
 type ErrorBody = {
   detail?: string | Array<{ msg?: string }>;
 };
@@ -170,5 +182,34 @@ export async function sendVoiceMessage(
   return request(`/api/v1/conversations/${conversationId}/voice`, {
     method: "POST",
     body: JSON.stringify({ audio_base64: audioBase64 }),
+  });
+}
+
+export function listTasks(
+  status?: "pending" | "in_progress" | "completed" | "cancelled",
+): Promise<AssistantTask[]> {
+  const query = status ? `?status=${status}` : "";
+  return request(`/api/v1/tasks${query}`);
+}
+
+export function createTask(
+  title: string,
+  priority: "low" | "medium" | "high" | "urgent" = "medium",
+): Promise<AssistantTask> {
+  return request("/api/v1/tasks", {
+    method: "POST",
+    body: JSON.stringify({ title, priority }),
+  });
+}
+
+export function completeTask(taskId: number): Promise<AssistantTask> {
+  return request(`/api/v1/tasks/${taskId}/complete`, {
+    method: "POST",
+  });
+}
+
+export function deleteTask(taskId: number): Promise<void> {
+  return request(`/api/v1/tasks/${taskId}?confirm=true`, {
+    method: "DELETE",
   });
 }

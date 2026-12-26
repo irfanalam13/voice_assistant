@@ -1,5 +1,13 @@
 from app.tools.calculator import calculate
 from app.tools.datetime_tool import get_current_datetime
+from app.tools.task_tools import (
+    task_create,
+    task_list,
+    task_get,
+    task_update,
+    task_complete,
+    task_delete,
+)
 
 
 TOOLS = {
@@ -13,6 +21,44 @@ TOOLS = {
         "function": get_current_datetime,
         "required_arguments": set(),
     },
+    "task_create": {
+        "description": "Create a task.",
+        "function": task_create,
+        "required_arguments": {"title"},
+        "optional_arguments": {"description", "priority", "due_at"},
+    },
+    "task_list": {
+        "description": "List tasks.",
+        "function": task_list,
+        "required_arguments": set(),
+        "optional_arguments": {"status"},
+    },
+    "task_get": {
+        "description": "Retrieve task details.",
+        "function": task_get,
+        "required_arguments": {"task_id"},
+        "optional_arguments": set(),
+    },
+    "task_update": {
+        "description": "Update a task.",
+        "function": task_update,
+        "required_arguments": {"task_id"},
+        "optional_arguments": {
+            "title", "description", "priority", "due_at", "status"
+        },
+    },
+    "task_complete": {
+        "description": "Complete a task.",
+        "function": task_complete,
+        "required_arguments": {"task_id"},
+        "optional_arguments": set(),
+    },
+    "task_delete": {
+        "description": "Delete a confirmed task.",
+        "function": task_delete,
+        "required_arguments": {"task_id"},
+        "optional_arguments": {"confirmed"},
+    },
 }
 
 
@@ -24,6 +70,9 @@ def get_available_tools() -> list[dict]:
             "name": name,
             "description": tool["description"],
             "required_arguments": sorted(tool["required_arguments"]),
+            "optional_arguments": sorted(
+                tool.get("optional_arguments", set())
+            ),
         }
         for name, tool in TOOLS.items()
     ]
@@ -45,7 +94,8 @@ def execute_tool(tool_name: str, arguments: dict | None = None):
     required = tool["required_arguments"]
 
     missing = required - arguments.keys()
-    unexpected = arguments.keys() - required
+    allowed = required | tool.get("optional_arguments", set())
+    unexpected = arguments.keys() - allowed
 
     if unexpected:
         raise ValueError(

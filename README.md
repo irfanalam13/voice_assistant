@@ -68,6 +68,31 @@ capture remains available with `AUDIO_VAD_ENABLED=false`. See
 Terminal conversation commands include `:help`, `:list`, `:new [title]`,
 `:use <id>`, `:rename <id> <title>`, and `:delete <id>`. `q` or `quit` exits.
 
+## Natural-language tasks
+
+IRRU can reuse the local SQLite task manager in text or voice conversations:
+
+- "Create a task to study Python"
+- "Add a high-priority task to finish my assignment"
+- "Show pending tasks"
+- "Show completed tasks"
+- "What should I work on next?"
+- "Mark my Python assignment as completed"
+- "Change my assignment priority to urgent"
+
+Ambiguous task references and ambiguous relative deadlines require
+clarification. Destructive deletion requires explicit confirmation and is not
+performed automatically.
+
+Task API endpoints:
+
+- `POST /api/v1/tasks`
+- `GET /api/v1/tasks`
+- `GET /api/v1/tasks/{task_id}`
+- `PATCH /api/v1/tasks/{task_id}`
+- `POST /api/v1/tasks/{task_id}/complete`
+- `DELETE /api/v1/tasks/{task_id}?confirm=true`
+
 ## Configuration
 
 Audio settings are documented in [.env.example](.env.example). Existing

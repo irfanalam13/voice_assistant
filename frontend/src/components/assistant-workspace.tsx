@@ -21,6 +21,11 @@ import {
   renameConversation,
   sendMessage,
   sendVoiceMessage,
+  listTasks,
+  createTask,
+  completeTask,
+  deleteTask,
+  type AssistantTask,
 } from "@/lib/api";
 
 type ConnectionState = "checking" | "online" | "offline";
@@ -189,6 +194,12 @@ export default function AssistantWorkspace() {
   );
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [tasks, setTasks] = useState<AssistantTask[]>([]);
+  const [showTasks, setShowTasks] = useState(false);
+  const [taskFilter, setTaskFilter] = useState<
+    "all" | "pending" | "completed"
+  >("all");
+  const [isTaskBusy, setIsTaskBusy] = useState(false);
 
   const activeConversationRef = useRef<number | null>(null);
   const workspaceRequestRef = useRef(0);
@@ -319,6 +330,26 @@ export default function AssistantWorkspace() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isLoadingMessages]);
+
+  const refreshTasks = useCallback(async () => {
+    try {
+      setTasks(
+        await listTasks(
+          taskFilter === "all" ? undefined : taskFilter,
+        ),
+      );
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    }
+  }, [taskFilter]);
+
+  useEffect(() => {
+    if (showTasks) {
+      queueMicrotask(() => {
+        void refreshTasks();
+      });
+    }
+  }, [showTasks, refreshTasks]);
 
   const activeConversation = conversations.find(
     (conversation) => conversation.id === activeConversationId,
@@ -530,6 +561,49 @@ export default function AssistantWorkspace() {
     }
   }
 
+  async function handleCreateTask() {
+    const title = window.prompt("New task title");
+    if (!title?.trim()) {
+      return;
+    }
+    setIsTaskBusy(true);
+    try {
+      await createTask(title.trim());
+      await refreshTasks();
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setIsTaskBusy(false);
+    }
+  }
+
+  async function handleCompleteTask(taskId: number) {
+    setIsTaskBusy(true);
+    try {
+      await completeTask(taskId);
+      await refreshTasks();
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setIsTaskBusy(false);
+    }
+  }
+
+  async function handleDeleteTask(task: AssistantTask) {
+    if (!window.confirm(`Delete task "${task.title}"?`)) {
+      return;
+    }
+    setIsTaskBusy(true);
+    try {
+      await deleteTask(task.id);
+      await refreshTasks();
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setIsTaskBusy(false);
+    }
+  }
+
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (
       event.key === "Enter" &&
@@ -692,9 +766,76 @@ export default function AssistantWorkspace() {
                 ? "Connecting"
                 : "Offline"}
           </div>
+          <button
+            className="task-panel-button"
+            onClick={() => setShowTasks((current) => !current)}
+            type="button"
+          >
+            Tasks
+          </button>
         </header>
 
         <div aria-live="polite" className="chat-content">
+          {showTasks && (
+            <section className="task-panel" aria-label="Tasks">
+              <div className="task-panel-heading">
+                <h2>Tasks</h2>
+                <button
+                  disabled={isTaskBusy}
+                  onClick={() => void handleCreateTask()}
+                  type="button"
+                >
+                  New task
+                </button>
+              </div>
+              <div className="task-filter">
+                {(["all", "pending", "completed"] as const).map((filter) => (
+                  <button
+                    className={taskFilter === filter ? "is-active" : ""}
+                    key={filter}
+                    onClick={() => setTaskFilter(filter)}
+                    type="button"
+                  >
+                    {filter}
+                  </button>
+                ))}
+              </div>
+              <div className="task-items">
+                {tasks.map((task) => (
+                  <article className="task-item" key={task.id}>
+                    <div>
+                      <strong>{task.title}</strong>
+                      <span>
+                        {task.priority} · {task.status}
+                        {task.due_at ? ` · ${task.due_at}` : ""}
+                      </span>
+                    </div>
+                    <div className="task-actions">
+                      {task.status !== "completed" && (
+                        <button
+                          disabled={isTaskBusy}
+                          onClick={() => void handleCompleteTask(task.id)}
+                          type="button"
+                        >
+                          Complete
+                        </button>
+                      )}
+                      <button
+                        disabled={isTaskBusy}
+                        onClick={() => void handleDeleteTask(task)}
+                        type="button"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </article>
+                ))}
+                {tasks.length === 0 && (
+                  <p className="task-empty">No tasks match this filter.</p>
+                )}
+              </div>
+            </section>
+          )}
           {error && (
             <div className="error-banner" role="alert">
               <span>{error}</span>

@@ -27,6 +27,7 @@ from app.memory import (
     list_conversations,
     rename_conversation,
 )
+from app import tasks
 from backend.app.schemas.chat import ChatRequest, ChatResponse
 from backend.app.schemas.conversations import (
     ConversationChatResponse,
@@ -37,11 +38,12 @@ from backend.app.schemas.conversations import (
     ConversationResponse,
     ConversationVoiceRequest,
 )
+from backend.app.schemas.tasks import (
+    TaskCreateRequest,
+    TaskResponse,
+    TaskUpdateRequest,
+)
 from backend.app.services.chat import process_chat_message
-
-MAX_VOICE_UPLOAD_BYTES = 5 * 1024 * 1024
-MAX_VOICE_DURATION_SECONDS = 30.0
-
 
 app = FastAPI(
     title="IRRU API",
@@ -58,6 +60,97 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Content-Type"],
 )
+
+
+MAX_VOICE_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_VOICE_DURATION_SECONDS = 30.0
+
+
+@app.post("/api/v1/tasks", response_model=TaskResponse, status_code=201)
+def create_task_endpoint(request: TaskCreateRequest) -> TaskResponse:
+    try:
+        task = tasks.create_task(
+            title=request.title,
+            description=request.description,
+            priority=request.priority,
+            due_at=request.due_at,
+        )
+        return TaskResponse(**task)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.get("/api/v1/tasks", response_model=list[TaskResponse])
+def list_tasks_endpoint(
+    status: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> list[TaskResponse]:
+    try:
+        return [
+            TaskResponse(**task)
+            for task in tasks.list_tasks(status=status, limit=limit)
+        ]
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.get("/api/v1/tasks/{task_id}", response_model=TaskResponse)
+def get_task_endpoint(task_id: Annotated[int, Path(gt=0)]) -> TaskResponse:
+    task = tasks.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    return TaskResponse(**task)
+
+
+@app.patch("/api/v1/tasks/{task_id}", response_model=TaskResponse)
+def update_task_endpoint(
+    task_id: Annotated[int, Path(gt=0)],
+    request: TaskUpdateRequest,
+) -> TaskResponse:
+    try:
+        due_at = (
+            request.due_at
+            if "due_at" in request.model_fields_set
+            else tasks._UNSET
+        )
+        task = tasks.update_task(
+            task_id,
+            title=request.title,
+            description=request.description,
+            priority=request.priority,
+            due_at=due_at,
+            status=request.status,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    return TaskResponse(**task)
+
+
+@app.post("/api/v1/tasks/{task_id}/complete", response_model=TaskResponse)
+def complete_task_endpoint(
+    task_id: Annotated[int, Path(gt=0)],
+) -> TaskResponse:
+    task = tasks.complete_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    return TaskResponse(**task)
+
+
+@app.delete("/api/v1/tasks/{task_id}")
+def delete_task_endpoint(
+    task_id: Annotated[int, Path(gt=0)],
+    confirm: bool = Query(default=False),
+) -> Response:
+    if not confirm:
+        raise HTTPException(
+            status_code=409,
+            detail="Explicit confirmation is required.",
+        )
+    if not tasks.delete_task(task_id):
+        raise HTTPException(status_code=404, detail="Task not found.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 def _raise_api_error(error: Exception, detail: str) -> None:

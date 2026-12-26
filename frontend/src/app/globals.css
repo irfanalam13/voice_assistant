@@ -784,6 +784,89 @@ textarea:focus-visible {
   opacity: 0.38;
 }
 
+.task-panel-button {
+  border: 1px solid rgba(167, 223, 181, 0.25);
+  border-radius: 8px;
+  background: transparent;
+  color: #a7dfb5;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+
+.task-panel {
+  width: min(760px, calc(100% - 32px));
+  margin: 16px auto 0;
+  border: 1px solid rgba(167, 223, 181, 0.18);
+  border-radius: 14px;
+  background: rgba(18, 27, 21, 0.96);
+  padding: 16px;
+}
+
+.task-panel-heading,
+.task-filter,
+.task-item,
+.task-actions {
+  display: flex;
+  align-items: center;
+}
+
+.task-panel-heading {
+  justify-content: space-between;
+}
+
+.task-panel-heading h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.task-filter {
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.task-filter button,
+.task-panel-heading button,
+.task-actions button {
+  border: 1px solid rgba(167, 223, 181, 0.22);
+  border-radius: 8px;
+  background: transparent;
+  color: #dce7df;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.task-filter button.is-active {
+  background: #a7dfb5;
+  color: #142018;
+}
+
+.task-items {
+  display: grid;
+  gap: 8px;
+}
+
+.task-item {
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 8px 0;
+}
+
+.task-item > div:first-child {
+  display: grid;
+  gap: 3px;
+}
+
+.task-item span,
+.task-empty {
+  color: #77837a;
+  font-size: 12px;
+}
+
+.task-actions {
+  gap: 6px;
+}
+
 .privacy-note {
   margin: 10px 0 0;
   color: #657168;

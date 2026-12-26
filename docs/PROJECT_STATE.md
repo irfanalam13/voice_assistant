@@ -1,5 +1,14 @@
 # Personal AI Assistant — Project State
 
+## Natural-language task management
+
+IRRU routes supported task requests through the existing task tool registry and
+SQLite task CRUD implementation. Supported examples include creating,
+listing/filtering, completing, updating, and explicitly confirmed deletion.
+Ambiguous task references and ambiguous relative deadlines request
+clarification. The frontend includes a compact task panel with filters,
+completion, creation, and confirmed deletion.
+
 Last updated: 2026-12-25
 
 ## Project goal
