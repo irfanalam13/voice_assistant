@@ -5,6 +5,9 @@ import os
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from app.ollama_settings import SETTINGS
+from app.performance import measure_stage
+
 
 OLLAMA_EMBED_URL = os.getenv(
     "OLLAMA_EMBED_URL",
@@ -16,7 +19,8 @@ EMBEDDING_MODEL = os.getenv(
     "nomic-embed-text",
 )
 
-REQUEST_TIMEOUT = 120
+REQUEST_TIMEOUT = SETTINGS.request_timeout
+KEEP_ALIVE = SETTINGS.keep_alive
 
 
 def generate_embedding(text: str) -> list[float]:
@@ -28,6 +32,7 @@ def generate_embedding(text: str) -> list[float]:
     payload = {
         "model": EMBEDDING_MODEL,
         "input": text.strip(),
+        "keep_alive": KEEP_ALIVE,
     }
 
     request = Request(
@@ -38,8 +43,9 @@ def generate_embedding(text: str) -> list[float]:
     )
 
     try:
-        with urlopen(request, timeout=REQUEST_TIMEOUT) as response:
-            result = json.loads(response.read().decode("utf-8"))
+        with measure_stage("ollama_embedding_generation"):
+            with urlopen(request, timeout=REQUEST_TIMEOUT) as response:
+                result = json.loads(response.read().decode("utf-8"))
 
         embeddings = result.get("embeddings")
 

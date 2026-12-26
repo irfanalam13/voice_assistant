@@ -6,6 +6,9 @@ import re
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from app.ollama_settings import SETTINGS
+from app.performance import measure_stage
+
 
 OLLAMA_URL = os.getenv(
     "OLLAMA_URL",
@@ -17,7 +20,8 @@ MODEL_NAME = os.getenv(
     "qwen2.5:1.5b",
 )
 
-REQUEST_TIMEOUT = 120
+REQUEST_TIMEOUT = SETTINGS.request_timeout
+KEEP_ALIVE = SETTINGS.keep_alive
 
 ALLOWED_CATEGORIES = {
     "personal",
@@ -198,6 +202,7 @@ def extract_facts(text: str) -> list[dict]:
         ],
         "format": "json",
         "stream": False,
+        "keep_alive": KEEP_ALIVE,
         "options": {
             "temperature": 0.1,
             "num_ctx": 2048,
@@ -215,8 +220,9 @@ def extract_facts(text: str) -> list[dict]:
     try:
         print(f"Extracting facts using: {MODEL_NAME}")
 
-        with urlopen(request, timeout=REQUEST_TIMEOUT) as response:
-            result = json.loads(response.read().decode("utf-8"))
+        with measure_stage("ollama_fact_extraction"):
+            with urlopen(request, timeout=REQUEST_TIMEOUT) as response:
+                result = json.loads(response.read().decode("utf-8"))
 
         content = result.get("message", {}).get("content", "")
         data = json.loads(content)

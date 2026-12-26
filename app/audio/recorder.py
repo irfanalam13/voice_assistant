@@ -4,6 +4,8 @@ from pathlib import Path
 import sounddevice as sd
 import soundfile as sf
 
+from app.performance import measure_stage
+
 
 SAMPLE_RATE = 16000
 CHANNELS = 1
@@ -21,21 +23,23 @@ def record_audio(
     print(f"\nRecording for {duration} seconds...")
     print("Speak now!")
 
-    audio = sd.rec(
-        frames=int(duration * SAMPLE_RATE),
-        samplerate=SAMPLE_RATE,
-        channels=CHANNELS,
-        dtype="int16",
-    )
+    with measure_stage("microphone_capture"):
+        audio = sd.rec(
+            frames=int(duration * SAMPLE_RATE),
+            samplerate=SAMPLE_RATE,
+            channels=CHANNELS,
+            dtype="int16",
+        )
 
-    sd.wait()
+        sd.wait()
 
-    sf.write(
-        output_path,
-        audio,
-        SAMPLE_RATE,
-        subtype="PCM_16",
-    )
+    with measure_stage("recording_file_write"):
+        sf.write(
+            output_path,
+            audio,
+            SAMPLE_RATE,
+            subtype="PCM_16",
+        )
 
     print(f"Recording saved: {output_path}")
 

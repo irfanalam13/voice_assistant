@@ -1,10 +1,12 @@
 
+from io import BytesIO
 from pathlib import Path
 import wave
 
 import soundfile as sf
 import sounddevice as sd
 
+from app.performance import measure_stage
 from piper_tts import PiperVoice
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -31,7 +33,8 @@ def get_voice() -> PiperVoice:
             )
 
         print("Loading Piper voice model...")
-        _voice = PiperVoice.load(str(VOICE_MODEL))
+        with measure_stage("piper_model_load"):
+            _voice = PiperVoice.load(str(VOICE_MODEL))
 
     return _voice
 
@@ -43,22 +46,27 @@ def speak(text: str) -> Path:
     voice = get_voice()
 
     # Generate speech and save it
-    with wave.open(str(OUTPUT_PATH), "wb") as wav_file:
-        voice.synthesize_wav(text, wav_file)
+    audio_buffer = BytesIO()
+    with measure_stage("piper_synthesis"):
+        with wave.open(audio_buffer, "wb") as wav_file:
+            voice.synthesize_wav(text, wav_file)
+
+    audio_data = audio_buffer.getvalue()
+    with measure_stage("tts_audio_file_write"):
+        OUTPUT_PATH.write_bytes(audio_data)
 
     print(f"Speech generated: {OUTPUT_PATH}")
 
-    # Load generated audio
-    audio, sample_rate = sf.read(
-        str(OUTPUT_PATH),
-        dtype="float32",
-    )
+    audio_buffer.seek(0)
+    with measure_stage("tts_audio_decode"):
+        audio, sample_rate = sf.read(audio_buffer, dtype="float32")
 
     # Play audio through laptop speakers
     print("Jarvis is speaking now...")
 
-    sd.play(audio, sample_rate)
-    sd.wait()
+    with measure_stage("audio_playback"):
+        sd.play(audio, sample_rate)
+        sd.wait()
 
     print("Speech playback completed.")
 

@@ -1,13 +1,13 @@
 
 from dotenv import load_dotenv
 
-from app.assistant import run_voice_assistant_loop
-
 
 def main() -> None:
     load_dotenv()
 
     try:
+        from app.assistant import run_voice_assistant_loop
+
         run_voice_assistant_loop(duration=5)
 
     except KeyboardInterrupt:

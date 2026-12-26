@@ -34,6 +34,27 @@ def memory_db(tmp_path, monkeypatch):
     return db_path
 
 
+def test_initialize_memory_is_cached_per_database_path(tmp_path, monkeypatch):
+    db_path = tmp_path / "cached_initialize.db"
+    monkeypatch.setattr(memory, "DATABASE_PATH", db_path)
+    monkeypatch.setattr(memory, "_initialized_database_paths", set())
+    calls = []
+
+    def fake_initialize():
+        calls.append(db_path)
+
+    monkeypatch.setattr(memory, "_initialize_memory", fake_initialize)
+
+    memory.initialize_memory()
+    memory.initialize_memory()
+
+    assert calls == [db_path]
+
+    memory.initialize_memory(force=True)
+
+    assert calls == [db_path, db_path]
+
+
 def add_message(
     db_path,
     role,
@@ -222,6 +243,51 @@ def test_save_message_uses_configured_embedding_model(
     assert json.loads(row[0]) == [0.1, 0.2]
     assert row[1] == "configured-model"
 
+
+def test_only_user_messages_are_embedded_for_semantic_search(
+    memory_db, monkeypatch
+):
+    embedded_texts = []
+    monkeypatch.setattr(
+        memory,
+        "generate_embedding",
+        lambda text: embedded_texts.append(text) or [1.0, 0.0],
+    )
+
+    user_id = memory.save_message("user", "A searchable question")
+    assistant_id = memory.save_message("assistant", "A corresponding reply")
+
+    with sqlite3.connect(memory_db) as connection:
+        stored = connection.execute(
+            """
+            SELECT message_id FROM embeddings ORDER BY message_id
+            """
+        ).fetchall()
+        roles = connection.execute(
+            """
+            SELECT id, role FROM messages ORDER BY id
+            """
+        ).fetchall()
+
+    assert embedded_texts == ["A searchable question"]
+    assert stored == [(user_id,)]
+    assert roles == [(user_id, "user"), (assistant_id, "assistant")]
+    assert memory.index_missing_embeddings() == 0
+
+
+def test_message_persists_when_embedding_service_is_unavailable(
+    memory_db, monkeypatch, capsys
+):
+    def unavailable(_):
+        raise RuntimeError("embedding service unavailable")
+
+    monkeypatch.setattr(memory, "generate_embedding", unavailable)
+
+    message_id = memory.save_message("user", "Keep this message")
+
+    assert memory.get_conversation_messages(1)[0]["id"] == message_id
+    assert memory.get_total_embeddings() == 0
+    assert "Message saved without embedding" in capsys.readouterr().out
 
 
 def test_search_pairs_multiple_conversations_correctly(

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.embeddings import EMBEDDING_MODEL, generate_embedding
+from app.performance import measure_stage
 
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -13,6 +14,7 @@ DATABASE_PATH = BASE_DIR / "data" / "jarvis_memory.db"
 DEFAULT_CONVERSATION_ID = 1
 DEFAULT_CONVERSATION_TITLE = "Imported History"
 NEW_CONVERSATION_TITLE = "New Conversation"
+_initialized_database_paths: set[str] = set()
 
 
 def get_connection():
@@ -211,9 +213,18 @@ def _verify_database_integrity(connection: sqlite3.Connection) -> None:
         )
 
 
-def initialize_memory() -> None:
-    """Initialize or safely migrate the memory schema."""
+def initialize_memory(force: bool = False) -> None:
+    """Initialize or safely migrate once per database path in this process."""
+    database_path = str(DATABASE_PATH.resolve())
+    if not force and database_path in _initialized_database_paths:
+        return
 
+    with measure_stage("sqlite_initialize_and_integrity"):
+        _initialize_memory()
+    _initialized_database_paths.add(database_path)
+
+
+def _initialize_memory() -> None:
     with get_connection() as connection:
         connection.execute("BEGIN IMMEDIATE")
         try:
@@ -374,7 +385,7 @@ def save_message(
     content: str,
     conversation_id: int = DEFAULT_CONVERSATION_ID,
 ):
-    """Save a message and generate its embedding."""
+    """Persist a message and index user messages for semantic retrieval."""
 
     _validate_conversation_id(conversation_id)
     if role not in ("user", "assistant"):
@@ -388,62 +399,66 @@ def save_message(
     created_at = datetime.now(timezone.utc).isoformat()
     content = content.strip()
 
-    with get_connection() as connection:
-        exists = connection.execute(
-            "SELECT 1 FROM conversations WHERE id = ?",
-            (conversation_id,),
-        ).fetchone()
-        if not exists:
-            raise ValueError("Conversation does not exist.")
-
-        cursor = connection.execute(
-            """
-            INSERT INTO messages (
-                conversation_id, role, content, created_at
-            )
-            VALUES (?, ?, ?, ?)
-            """,
-            (
-                conversation_id,
-                role,
-                content,
-                created_at,
-            ),
-        )
-        message_id = cursor.lastrowid
-        connection.execute(
-            "UPDATE conversations SET updated_at = ? WHERE id = ?",
-            (created_at, conversation_id),
-        )
-
-    # Generate the embedding separately.
-    # If embedding generation fails, the original message remains saved.
-    try:
-        vector = generate_embedding(content)
-
+    with measure_stage("message_persistence"):
         with get_connection() as connection:
-            connection.execute(
+            exists = connection.execute(
+                "SELECT 1 FROM conversations WHERE id = ?",
+                (conversation_id,),
+            ).fetchone()
+            if not exists:
+                raise ValueError("Conversation does not exist.")
+
+            cursor = connection.execute(
                 """
-                INSERT INTO embeddings
-                (message_id, vector, model, created_at)
+                INSERT INTO messages (
+                    conversation_id, role, content, created_at
+                )
                 VALUES (?, ?, ?, ?)
-                ON CONFLICT(message_id) DO UPDATE SET
-                    vector = excluded.vector,
-                    model = excluded.model,
-                    created_at = excluded.created_at
                 """,
                 (
-                    message_id,
-                    json.dumps(vector),
-                    EMBEDDING_MODEL,
+                    conversation_id,
+                    role,
+                    content,
                     created_at,
                 ),
             )
+            message_id = cursor.lastrowid
+            connection.execute(
+                "UPDATE conversations SET updated_at = ? WHERE id = ?",
+                (created_at, conversation_id),
+            )
 
-        print(f"Memory embedding saved for message #{message_id}")
+    # Semantic search indexes user queries and looks up replies by SQL.
+    # Persist the message first so embedding-service failures cannot lose it.
+    if role == "user":
+        try:
+            with measure_stage("message_embedding_generation"):
+                vector = generate_embedding(content)
 
-    except Exception as error:
-        print(f"Warning: Message saved without embedding: {error}")
+            with measure_stage("embedding_persistence"):
+                with get_connection() as connection:
+                    connection.execute(
+                        """
+                        INSERT INTO embeddings
+                        (message_id, vector, model, created_at)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(message_id) DO UPDATE SET
+                            vector = excluded.vector,
+                            model = excluded.model,
+                            created_at = excluded.created_at
+                        """,
+                        (
+                            message_id,
+                            json.dumps(vector),
+                            EMBEDDING_MODEL,
+                            created_at,
+                        ),
+                    )
+
+            print(f"Memory embedding saved for message #{message_id}")
+
+        except Exception as error:
+            print(f"Warning: Message saved without embedding: {error}")
 
     return message_id
 
@@ -539,7 +554,8 @@ def index_missing_embeddings() -> int:
             FROM messages m
             LEFT JOIN embeddings e
                 ON m.id = e.message_id
-            WHERE e.id IS NULL OR e.model != ?
+            WHERE m.role = 'user'
+              AND (e.id IS NULL OR e.model != ?)
             ORDER BY m.id
         """, (EMBEDDING_MODEL,)).fetchall()
 
@@ -683,34 +699,35 @@ def save_fact(
 
     updated_at = datetime.now(timezone.utc).isoformat()
 
-    with get_connection() as connection:
-        connection.execute(
-            """
-            INSERT INTO facts (
-                category,
-                fact_key,
-                fact_value,
-                source_message_id,
-                updated_at
-            )
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(fact_key) DO UPDATE SET
-                category = excluded.category,
-                fact_value = excluded.fact_value,
-                source_message_id = COALESCE(
-                    excluded.source_message_id,
-                    facts.source_message_id
+    with measure_stage("fact_persistence"):
+        with get_connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO facts (
+                    category,
+                    fact_key,
+                    fact_value,
+                    source_message_id,
+                    updated_at
+                )
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(fact_key) DO UPDATE SET
+                    category = excluded.category,
+                    fact_value = excluded.fact_value,
+                    source_message_id = COALESCE(
+                        excluded.source_message_id,
+                        facts.source_message_id
+                    ),
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    category,
+                    fact_key,
+                    fact_value,
+                    source_message_id,
+                    updated_at,
                 ),
-                updated_at = excluded.updated_at
-            """,
-            (
-                category,
-                fact_key,
-                fact_value,
-                source_message_id,
-                updated_at,
-            ),
-        )
+            )
 
     print(f"Fact saved: {fact_key}")
 

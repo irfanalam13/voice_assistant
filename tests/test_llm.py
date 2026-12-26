@@ -1,5 +1,6 @@
 import json
 from unittest.mock import MagicMock
+from urllib.error import URLError
 
 import pytest
 
@@ -228,3 +229,50 @@ def test_generate_response_rejects_empty_ollama_response(monkeypatch):
 
     with pytest.raises(RuntimeError, match="empty response"):
         llm.generate_response("Hello")
+
+
+def test_ollama_settings_preserve_current_generation_defaults():
+    settings = llm.OllamaSettings.from_environment({})
+
+    assert settings.request_timeout == 120
+    assert settings.context_size == 3072
+    assert settings.max_generated_tokens == 512
+    assert settings.keep_alive == "5m"
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [
+        {"OLLAMA_TIMEOUT_SECONDS": "0"},
+        {"OLLAMA_NUM_CTX": "-1"},
+        {"OLLAMA_NUM_PREDICT": "many"},
+        {"OLLAMA_KEEP_ALIVE": ""},
+        {"OLLAMA_KEEP_ALIVE": "forever-ish"},
+    ],
+)
+def test_invalid_ollama_settings_are_rejected(environment):
+    with pytest.raises(ValueError):
+        llm.OllamaSettings.from_environment(environment)
+
+
+def test_generate_response_applies_configurable_ollama_settings(monkeypatch):
+    captured = mock_ollama(monkeypatch)
+    monkeypatch.setattr(llm, "NUM_CTX", 1024)
+    monkeypatch.setattr(llm, "NUM_PREDICT", 96)
+    monkeypatch.setattr(llm, "KEEP_ALIVE", "10m")
+
+    llm.generate_response("Explain a thread.")
+
+    assert captured["payload"]["options"]["num_ctx"] == 1024
+    assert captured["payload"]["options"]["num_predict"] == 96
+    assert captured["payload"]["keep_alive"] == "10m"
+
+
+def test_generate_response_reports_local_service_unavailability(monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise URLError("connection refused")
+
+    monkeypatch.setattr(llm, "urlopen", unavailable)
+
+    with pytest.raises(RuntimeError, match="Cannot connect to Ollama"):
+        llm.generate_response("Explain a thread.")

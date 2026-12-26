@@ -4,6 +4,8 @@ import os
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from app.ollama_settings import OllamaSettings, SETTINGS
+from app.performance import measure_stage
 from app.prompts import SYSTEM_INSTRUCTION
 
 
@@ -17,7 +19,10 @@ MODEL_NAME = os.getenv(
     "qwen2.5:1.5b",
 )
 
-REQUEST_TIMEOUT = 120
+REQUEST_TIMEOUT = SETTINGS.request_timeout
+NUM_CTX = SETTINGS.context_size
+NUM_PREDICT = SETTINGS.max_generated_tokens
+KEEP_ALIVE = SETTINGS.keep_alive
 
 
 MEMORY_SECURITY_RULES = """
@@ -138,10 +143,11 @@ def generate_response(
         "model": MODEL_NAME,
         "messages": messages,
         "stream": False,
+        "keep_alive": KEEP_ALIVE,
         "options": {
             "temperature": 0.3,
-            "num_ctx": 3072,
-            "num_predict": 512,
+            "num_ctx": NUM_CTX,
+            "num_predict": NUM_PREDICT,
         },
     }
 
@@ -155,8 +161,9 @@ def generate_response(
     try:
         print(f"Using local model: {MODEL_NAME}")
 
-        with urlopen(request, timeout=REQUEST_TIMEOUT) as response:
-            result = json.loads(response.read().decode("utf-8"))
+        with measure_stage("ollama_response_generation"):
+            with urlopen(request, timeout=REQUEST_TIMEOUT) as response:
+                result = json.loads(response.read().decode("utf-8"))
 
         answer = result.get("message", {}).get("content", "").strip()
 
