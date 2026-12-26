@@ -229,3 +229,9 @@ export function deleteTask(taskId: number): Promise<void> {
     method: "DELETE",
   });
 }
+
+export function getConfiguredTimezone(): Promise<string> {
+  return request<{ timezone: string }>("/api/v1/config/timezone").then(
+    ({ timezone }) => timezone,
+  );
+}

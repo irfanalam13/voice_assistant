@@ -66,18 +66,31 @@ def _extract_priority(message: str) -> str | None:
 
 def _parse_due_at(message: str) -> str | None:
     """Parse a deadline or raise a clarification for user-facing errors."""
-    iso_match = re.search(
-        r"\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?"
-        r"(?:Z|[+-]\d{2}:\d{2}))\b",
-        message,
+    iso_candidate = re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?"
+        r"(?:Z|z|[+-]\d{2}(?::?\d{2})?)",
+        message.strip(),
     )
-    if iso_match:
-        raw = iso_match.group(1)
+    looks_like_iso = bool(re.match(r"^\d{4}-\d{2}-\d{2}[Tt ]", message.strip()))
+    if iso_candidate or looks_like_iso:
+        raw = message.strip()
         if raw.endswith("Z"):
             raw = raw[:-1] + "+00:00"
-        parsed = datetime.fromisoformat(raw)
-        if parsed.tzinfo is None:
-            raise DateParseError("missing", "The ISO deadline must include a timezone.")
+        elif raw.endswith("z"):
+            raw = raw[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(raw)
+            offset = parsed.utcoffset() if parsed.tzinfo is not None else None
+        except (TypeError, ValueError, OverflowError) as error:
+            raise DateParseError(
+                "invalid",
+                f"The ISO datetime '{message.strip()}' is invalid.",
+            ) from error
+        if parsed.tzinfo is None or offset is None:
+            raise DateParseError(
+                "missing",
+                "The ISO deadline must include a valid timezone offset.",
+            )
         return parsed.astimezone(timezone.utc).isoformat()
 
     parsed = parse_natural_datetime(message)

@@ -71,3 +71,19 @@ def test_relative_due_date_uses_configured_timezone(task_db):
 
 def test_information_question_does_not_create_task(task_db):
     assert detect_tool_intent("Explain how Python tasks work") is None
+
+
+@pytest.mark.parametrize(
+    "due_text",
+    [
+        "2027-02-30T10:00:00+05:45",
+        "2027-02-28T10:60:00+05:45",
+        "2027-02-28T10:00:00+25:00",
+    ],
+)
+def test_malformed_iso_due_date_is_clarification(task_db, due_text):
+    intent = detect_tool_intent(
+        f"Create a task to submit report due {due_text}"
+    )
+    assert intent["tool_name"] == "task_needs_clarification"
+    assert intent["arguments"]["message"]

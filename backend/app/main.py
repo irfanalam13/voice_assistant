@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 from pathlib import Path as FilePath
 from typing import Annotated
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import (
     FastAPI,
@@ -65,6 +66,21 @@ app.add_middleware(
 
 MAX_VOICE_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_VOICE_DURATION_SECONDS = 30.0
+
+
+@app.get("/api/v1/config/timezone")
+def get_configured_timezone() -> dict[str, str]:
+    import os
+
+    timezone_name = os.getenv("IRRU_TIMEZONE", "Asia/Kathmandu").strip()
+    try:
+        ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Configured timezone '{timezone_name}' is invalid.",
+        ) from error
+    return {"timezone": timezone_name}
 
 
 @app.post("/api/v1/tasks", response_model=TaskResponse, status_code=201)

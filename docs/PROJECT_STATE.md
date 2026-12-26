@@ -6,10 +6,26 @@ IRRU routes supported task requests through the existing task tool registry and
 SQLite task CRUD implementation. Supported examples include creating,
 listing/filtering, completing, updating, and explicitly confirmed deletion.
 Ambiguous task references and ambiguous relative deadlines request
-clarification. The frontend includes a compact task panel with filters,
-completion, creation, and confirmed deletion.
+clarification. The frontend includes task-panel filters, creation, inline
+editing, completion, deadline clearing, and confirmed deletion.
 
-Last updated: 2026-12-25
+### Task deadlines
+
+- Natural-language relative deadlines include today, tomorrow, day-after-
+  tomorrow, relative days/hours, and next weekdays.
+- Named absolute dates and explicit ISO 8601 datetimes are supported.
+- The configured `IRRU_TIMEZONE` (default `Asia/Kathmandu`) is used for
+  interpreting local deadlines.
+- Stored task deadlines are timezone-aware UTC timestamps. Frontend
+  `datetime-local` editing uses the backend-configured IRRU timezone rather
+  than the browser timezone and converts wall-clock values to UTC for storage.
+- Unsupported formats, missing values, ambiguous numeric dates/weekdays,
+  invalid calendar dates and past deadlines receive clarification instead of
+  silently inventing a deadline.
+- February 29 without a year resolves to the next valid future leap day;
+  explicit non-leap years remain invalid.
+
+Last updated: 2026-12-26
 
 ## Project goal
 

@@ -161,21 +161,41 @@ def parse_natural_datetime(
                 month = months[month_match.group(1)]
                 day = int(month_match.group(2))
                 year = int(month_match.group(3)) if month_match.group(3) else now.year
-                try:
-                    date = datetime(year, month, day).date()
-                except ValueError as error:
-                    raise DateParseError(
-                        "invalid",
-                        f"That calendar date is invalid: {text}.",
-                    ) from error
-                if not month_match.group(3) and date < now.date():
+                explicit_year = month_match.group(3) is not None
+                if not explicit_year and month == 2 and day == 29:
+                    candidate_year = now.year
+                    date = None
+                    while candidate_year <= now.year + 400:
+                        try:
+                            candidate = datetime(candidate_year, month, day).date()
+                        except ValueError:
+                            candidate_year += 1
+                            continue
+                        if candidate >= now.date():
+                            date = candidate
+                            break
+                        candidate_year += 1
+                    if date is None:
+                        raise DateParseError(
+                            "invalid",
+                            f"Could not find a future valid date for {text}.",
+                        )
+                else:
                     try:
-                        date = datetime(year + 1, month, day).date()
+                        date = datetime(year, month, day).date()
                     except ValueError as error:
                         raise DateParseError(
                             "invalid",
                             f"That calendar date is invalid: {text}.",
                         ) from error
+                    if not explicit_year and date < now.date():
+                        try:
+                            date = datetime(year + 1, month, day).date()
+                        except ValueError as error:
+                            raise DateParseError(
+                                "invalid",
+                                f"That calendar date is invalid: {text}.",
+                            ) from error
 
     if parsed_time is None:
         # Date-only deadlines are interpreted as end of local day.

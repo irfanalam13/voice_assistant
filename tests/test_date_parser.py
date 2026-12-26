@@ -60,3 +60,35 @@ def test_bare_weekday_is_ambiguous():
 def test_past_deadline():
     with pytest.raises(DateParseError, match="past"):
         parse_natural_datetime("December 26, 2025", now=NOW)
+
+
+def test_no_year_february_29_resolves_to_next_leap_day():
+    parsed = parse_natural_datetime("February 29", now=NOW)
+    assert parsed.date().isoformat() == "2028-02-29"
+
+
+@pytest.mark.parametrize("phrase", ["February 29, 2027", "February 29 2027"])
+def test_explicit_non_leap_february_29_is_invalid(phrase):
+    with pytest.raises(DateParseError, match="invalid"):
+        parse_natural_datetime(phrase, now=NOW)
+
+
+def test_explicit_leap_february_29_is_valid():
+    parsed = parse_natural_datetime("February 29, 2028", now=NOW)
+    assert parsed.date().isoformat() == "2028-02-29"
+
+
+def test_no_year_past_date_moves_to_next_year():
+    parsed = parse_natural_datetime("December 25", now=NOW)
+    assert parsed.date().isoformat() == "2027-12-25"
+
+
+def test_in_one_day():
+    parsed = parse_natural_datetime("in 1 day", now=NOW)
+    assert parsed == datetime(2026, 12, 27, 10, 0, tzinfo=ZoneInfo("Asia/Kathmandu"))
+
+
+@pytest.mark.parametrize("phrase", ["in 0 days", "in 0 hours"])
+def test_zero_relative_deadline_is_rejected(phrase):
+    with pytest.raises(DateParseError, match="past"):
+        parse_natural_datetime(phrase, now=NOW)

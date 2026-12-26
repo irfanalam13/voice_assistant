@@ -7,6 +7,13 @@ from backend.app.main import app
 client = TestClient(app)
 
 
+def test_configured_timezone(monkeypatch):
+    monkeypatch.setenv("IRRU_TIMEZONE", "America/New_York")
+    response = client.get("/api/v1/config/timezone")
+    assert response.status_code == 200
+    assert response.json() == {"timezone": "America/New_York"}
+
+
 def test_task_api_crud(tmp_path, monkeypatch):
     monkeypatch.setattr(memory, "DATABASE_PATH", tmp_path / "tasks.db")
 

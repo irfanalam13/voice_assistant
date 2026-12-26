@@ -25,9 +25,11 @@ import {
   createTask,
   completeTask,
   deleteTask,
+  getConfiguredTimezone,
   updateTask,
   type AssistantTask,
 } from "@/lib/api";
+import { formatUtcForZone, zonedDateTimeToUtc } from "@/lib/timezone";
 
 type ConnectionState = "checking" | "online" | "offline";
 
@@ -201,6 +203,7 @@ export default function AssistantWorkspace() {
     "all" | "pending" | "completed"
   >("all");
   const [isTaskBusy, setIsTaskBusy] = useState(false);
+  const [irruTimezone, setIrruTimezone] = useState("Asia/Kathmandu");
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
   const [editingTaskDraft, setEditingTaskDraft] = useState<{
     title: string;
@@ -318,6 +321,20 @@ export default function AssistantWorkspace() {
       workspaceRequestRef.current += 1;
     };
   }, [initializeWorkspace]);
+
+  useEffect(() => {
+    let isCurrent = true;
+    void getConfiguredTimezone()
+      .then((timezone) => {
+        if (isCurrent) setIrruTimezone(timezone);
+      })
+      .catch(() => {
+        // Keep the backend default while the API is unavailable.
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (activeConversationId === null) {
@@ -604,11 +621,7 @@ export default function AssistantWorkspace() {
   function handleEditTask(task: AssistantTask) {
     let dueAt = "";
     if (task.due_at) {
-      const date = new Date(task.due_at);
-      const pad = (value: number) => String(value).padStart(2, "0");
-      dueAt = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
-        date.getDate(),
-      )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+      dueAt = formatUtcForZone(task.due_at, irruTimezone);
     }
     setEditingTaskId(task.id);
     setEditingTaskDraft({
@@ -639,7 +652,7 @@ export default function AssistantWorkspace() {
         priority: editingTaskDraft.priority,
         status: editingTaskDraft.status,
         due_at: editingTaskDraft.dueAt
-          ? new Date(editingTaskDraft.dueAt).toISOString()
+          ? zonedDateTimeToUtc(editingTaskDraft.dueAt, irruTimezone)
           : null,
       });
       setEditingTaskId(null);
