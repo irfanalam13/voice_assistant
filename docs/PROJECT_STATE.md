@@ -181,6 +181,11 @@ Known limitations:
   transitions or nonexistent local instants remain subject to Python timezone
   behavior.
 
+  For today's briefing, overdue is strictly `due_at < injected/current UTC now`;
+  tasks due exactly at now remain due today. For an explicitly requested
+  historical or future date, overdue means deadlines before that local day's
+  start; the selected date is not mixed with the current-time cutoff.
+
 ## Project goal
 
 Build IRRU, a local-first personal AI assistant, from production-ready

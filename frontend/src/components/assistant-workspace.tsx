@@ -236,6 +236,7 @@ export default function AssistantWorkspace() {
   const [showBriefing, setShowBriefing] = useState(false);
   const [briefing, setBriefing] = useState<DailyBriefing | null>(null);
   const [briefingLoading, setBriefingLoading] = useState(false);
+  const [briefingError, setBriefingError] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
   const [notificationStatus, setNotificationStatus] =
     useState("unsupported");
@@ -483,10 +484,12 @@ export default function AssistantWorkspace() {
 
   const refreshBriefing = useCallback(async () => {
     setBriefingLoading(true);
+    setBriefingError(null);
+    setBriefing(null);
     try {
       setBriefing(await getDailyBriefing());
     } catch (requestError) {
-      setError(getErrorMessage(requestError));
+      setBriefingError(getErrorMessage(requestError));
     } finally {
       setBriefingLoading(false);
     }
@@ -1062,7 +1065,12 @@ export default function AssistantWorkspace() {
               {briefingLoading && (
                 <div className="briefing-loading" role="status" aria-label="Loading briefing" />
               )}
-              {!briefingLoading && !briefing && (
+              {briefingError && (
+                <p className="task-empty" role="alert">
+                  Could not refresh briefing: {briefingError}
+                </p>
+              )}
+              {!briefingLoading && !briefingError && !briefing && (
                 <p className="task-empty">No briefing data available.</p>
               )}
               {briefing && (

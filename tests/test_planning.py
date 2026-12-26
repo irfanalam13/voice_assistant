@@ -80,3 +80,51 @@ def test_invalid_date_and_natural_language(planning_db):
         build_daily_briefing("2026-02-30")
     assert detect_tool_intent("Give me my daily briefing")["tool_name"] == "daily_briefing"
     assert detect_tool_intent("What do I have scheduled for tomorrow")["arguments"]["date"] == "tomorrow"
+
+
+def test_today_overdue_cutoff_is_utc_now(planning_db):
+    tasks.create_task("Earlier today", due_at="2027-03-08T14:59:00+00:00")
+    tasks.create_task("Later today", due_at="2027-03-08T15:01:00+00:00")
+    tasks.create_task("Exactly now", due_at="2027-03-08T15:00:00+00:00")
+    now = datetime(2027, 3, 8, 15, 0, tzinfo=timezone.utc)
+    briefing = build_daily_briefing("2027-03-08", now=now)
+    assert "Earlier today" in {task["title"] for task in briefing["overdue_tasks"]}
+    assert "Later today" in {task["title"] for task in briefing["today_tasks"]}
+    assert "Exactly now" in {task["title"] for task in briefing["today_tasks"]}
+    assert "Exactly now" not in {task["title"] for task in briefing["overdue_tasks"]}
+
+
+def test_completed_cancelled_overdue_excluded(planning_db):
+    completed = tasks.create_task("Completed overdue", due_at="2027-03-07T15:00:00+00:00")
+    cancelled = tasks.create_task("Cancelled overdue", due_at="2027-03-07T15:00:00+00:00")
+    tasks.complete_task(completed["id"])
+    tasks.cancel_task(cancelled["id"]) if hasattr(tasks, "cancel_task") else tasks.update_task(cancelled["id"], status="cancelled")
+    briefing = build_daily_briefing(
+        "2027-03-08",
+        now=datetime(2027, 3, 8, 15, 0, tzinfo=timezone.utc),
+    )
+    titles = {task["title"] for task in briefing["overdue_tasks"]}
+    assert "Completed overdue" not in titles
+    assert "Cancelled overdue" not in titles
+
+
+def test_seven_day_upcoming_boundary(planning_db):
+    tasks.create_task("Day seven", due_at="2027-03-15T15:00:00+00:00")
+    tasks.create_task("After boundary", due_at="2027-03-16T15:00:00+00:00")
+    briefing = build_daily_briefing(
+        "2027-03-08",
+        now=datetime(2027, 3, 8, 15, 0, tzinfo=timezone.utc),
+    )
+    titles = {task["title"] for task in briefing["upcoming_tasks"]}
+    assert "Day seven" in titles
+    assert "After boundary" not in titles
+
+
+def test_more_than_one_thousand_tasks_are_not_truncated(planning_db):
+    for index in range(1005):
+        tasks.create_task(f"Task {index}", due_at="2027-03-08T15:01:00+00:00")
+    briefing = build_daily_briefing(
+        "2027-03-08",
+        now=datetime(2027, 3, 8, 15, 0, tzinfo=timezone.utc),
+    )
+    assert len(briefing["today_tasks"]) == 1005

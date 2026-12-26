@@ -247,6 +247,41 @@ def list_tasks(
     return [dict(row) for row in rows]
 
 
+def list_all_tasks(
+    status: str | None = None,
+    priority: str | None = None,
+) -> list[dict]:
+    """Retrieve all task records for read-only consumers without pagination."""
+
+    if status is not None:
+        _validate_status(status)
+    if priority is not None:
+        _validate_priority(priority)
+
+    initialize_tasks()
+    query = "SELECT * FROM tasks"
+    parameters = []
+    filters = []
+    if status is not None:
+        filters.append("status = ?")
+        parameters.append(status)
+    if priority is not None:
+        filters.append("priority = ?")
+        parameters.append(priority)
+    if filters:
+        query += " WHERE " + " AND ".join(filters)
+    query += """
+        ORDER BY
+            CASE WHEN due_at IS NULL THEN 1 ELSE 0 END,
+            due_at ASC,
+            created_at DESC
+    """
+
+    with _database() as connection:
+        rows = connection.execute(query, parameters).fetchall()
+    return [dict(row) for row in rows]
+
+
 def update_task(
     task_id: int,
     *,

@@ -51,8 +51,21 @@ def _resolve_day(date_value, now: datetime, tz: ZoneInfo):
     raise ValueError("Date must use YYYY-MM-DD format.")
 
 
-def rank_tasks(task_records: list[dict], day, tz: ZoneInfo) -> list[dict]:
+def rank_tasks(
+    task_records: list[dict],
+    day,
+    tz: ZoneInfo,
+    *,
+    now: datetime,
+) -> list[dict]:
     today_start, today_end = _local_day_bounds(day, tz)
+    now_utc = now.astimezone(timezone.utc)
+    selected_is_today = day == now.astimezone(tz).date()
+    overdue_cutoff_utc = (
+        now_utc
+        if selected_is_today
+        else today_start.astimezone(timezone.utc)
+    )
     ranked = []
     for task in task_records:
         if task["status"] in {"completed", "cancelled"}:
@@ -73,7 +86,7 @@ def rank_tasks(task_records: list[dict], day, tz: ZoneInfo) -> list[dict]:
             })
             continue
         due = _parse_utc(task["due_at"]).astimezone(tz)
-        overdue = due < today_start
+        overdue = due.astimezone(timezone.utc) < overdue_cutoff_utc
         if overdue:
             priority += 300
         elif today_start <= due < today_end:
@@ -119,7 +132,7 @@ def build_daily_briefing(
     end_utc = day_end.astimezone(timezone.utc)
     week_end = (day_end + timedelta(days=7)).astimezone(timezone.utc)
 
-    task_records = tasks.list_tasks(limit=1000)
+    task_records = tasks.list_all_tasks()
     reminder_records = reminders.list_reminders()
 
     overdue_tasks = []
@@ -143,8 +156,12 @@ def build_daily_briefing(
             no_deadline_tasks.append(task)
             continue
         due_utc = _parse_utc(task["due_at"])
-        due_local = due_utc.astimezone(tz)
-        if due_utc < start_utc:
+        overdue_cutoff_utc = (
+            now.astimezone(timezone.utc)
+            if day == now.astimezone(tz).date()
+            else start_utc
+        )
+        if due_utc < overdue_cutoff_utc:
             overdue_tasks.append(task)
         elif start_utc <= due_utc < end_utc:
             today_tasks.append(task)
@@ -162,7 +179,7 @@ def build_daily_briefing(
         elif end_utc <= due_utc < week_end:
             upcoming_reminders.append(reminder)
 
-    ranked = rank_tasks(task_records, day, tz)
+    ranked = rank_tasks(task_records, day, tz, now=now)
     recommendations = [
         {
             "task": item["task"],
