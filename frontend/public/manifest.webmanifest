@@ -1,0 +1,9 @@
+{
+  "name": "IRRU Personal Assistant",
+  "short_name": "IRRU",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#121b15",
+  "theme_color": "#121b15",
+  "icons": []
+}

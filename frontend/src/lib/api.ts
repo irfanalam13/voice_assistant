@@ -302,6 +302,7 @@ export type ReminderClaim = {
   reminder: AssistantReminder;
   claimed: boolean;
   reason: string | null;
+  claim_token: string | null;
 };
 
 export function claimReminderDelivery(
@@ -319,5 +320,31 @@ export function retryReminderDelivery(
   return request(`/api/v1/reminders/${reminderId}/retry`, {
     method: "POST",
     body: JSON.stringify({ delivered_at: deliveredAt }),
+  });
+}
+
+export type ReminderDeliveryResult = {
+  success: boolean;
+  reason: string | null;
+  reminder: AssistantReminder | null;
+};
+
+export function finalizeReminderDelivery(
+  reminderId: number,
+  claimToken: string,
+): Promise<ReminderDeliveryResult> {
+  return request(`/api/v1/reminders/${reminderId}/finalize`, {
+    method: "POST",
+    body: JSON.stringify({ claim_token: claimToken }),
+  });
+}
+
+export function releaseReminderDelivery(
+  reminderId: number,
+  claimToken: string,
+): Promise<ReminderDeliveryResult> {
+  return request(`/api/v1/reminders/${reminderId}/release`, {
+    method: "POST",
+    body: JSON.stringify({ claim_token: claimToken }),
   });
 }

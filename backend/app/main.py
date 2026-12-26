@@ -52,6 +52,8 @@ from backend.app.schemas.reminders import (
     ReminderUpdateRequest,
     ReminderClaimResponse,
     ReminderRetryRequest,
+    ReminderTokenRequest,
+    ReminderDeliveryResult,
 )
 from backend.app.services.chat import process_chat_message
 
@@ -184,6 +186,47 @@ def claim_reminder_endpoint(reminder_id: Annotated[int, Path(gt=0)]) -> Reminder
         reminder=ReminderResponse(**result["reminder"]),
         claimed=result["claimed"],
         reason=result["reason"],
+        claim_token=result.get("claim_token"),
+    )
+
+
+@app.post(
+    "/api/v1/reminders/{reminder_id}/finalize",
+    response_model=ReminderDeliveryResult,
+)
+def finalize_reminder_endpoint(
+    reminder_id: Annotated[int, Path(gt=0)],
+    request: ReminderTokenRequest,
+) -> ReminderDeliveryResult:
+    result = reminders.finalize_reminder_delivery(reminder_id, request.claim_token)
+    return ReminderDeliveryResult(
+        success=result["success"],
+        reason=result["reason"],
+        reminder=(
+            ReminderResponse(**result["reminder"])
+            if result.get("reminder") is not None
+            else None
+        ),
+    )
+
+
+@app.post(
+    "/api/v1/reminders/{reminder_id}/release",
+    response_model=ReminderDeliveryResult,
+)
+def release_reminder_endpoint(
+    reminder_id: Annotated[int, Path(gt=0)],
+    request: ReminderTokenRequest,
+) -> ReminderDeliveryResult:
+    result = reminders.release_reminder_delivery(reminder_id, request.claim_token)
+    return ReminderDeliveryResult(
+        success=result["success"],
+        reason=result["reason"],
+        reminder=(
+            ReminderResponse(**result["reminder"])
+            if result.get("reminder") is not None
+            else None
+        ),
     )
 
 
@@ -192,10 +235,10 @@ def retry_reminder_endpoint(
     reminder_id: Annotated[int, Path(gt=0)],
     request: ReminderRetryRequest,
 ) -> ReminderResponse:
-    reminder = reminders.retry_reminder_delivery(reminder_id, request.delivered_at)
-    if reminder is None:
-        raise HTTPException(status_code=404, detail="Reminder not found.")
-    return ReminderResponse(**reminder)
+    raise HTTPException(
+        status_code=410,
+        detail="Legacy timestamp retry is disabled; use claim release.",
+    )
 
 
 @app.post("/api/v1/tasks", response_model=TaskResponse, status_code=201)

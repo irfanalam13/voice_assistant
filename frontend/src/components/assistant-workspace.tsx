@@ -31,7 +31,8 @@ import {
   listDueReminders,
   cancelReminder,
   claimReminderDelivery,
-  retryReminderDelivery,
+  finalizeReminderDelivery,
+  releaseReminderDelivery,
   createReminder,
   updateReminder,
   type AssistantTask,
@@ -232,6 +233,7 @@ export default function AssistantWorkspace() {
   >("upcoming");
   const [notificationStatus, setNotificationStatus] =
     useState("unsupported");
+  const reminderPollInProgressRef = useRef(false);
 
   const activeConversationRef = useRef<number | null>(null);
   const workspaceRequestRef = useRef(0);
@@ -357,6 +359,39 @@ export default function AssistantWorkspace() {
   }, []);
 
   useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    void (async () => {
+      try {
+        const registration = await navigator.serviceWorker.register("/sw.js");
+        await navigator.serviceWorker.ready;
+        const apiBase = (
+          process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000"
+        ).replace(/\/+$/, "");
+        navigator.serviceWorker.controller?.postMessage({
+          type: "IRRU_CONFIG",
+          apiBase,
+        });
+        registration.active?.postMessage({ type: "IRRU_CONFIG", apiBase });
+
+        const periodicSync = (
+          registration as ServiceWorkerRegistration & {
+            periodicSync?: {
+              register(tag: string, options: { minInterval: number }): Promise<void>;
+            };
+          }
+        ).periodicSync;
+        if (periodicSync) {
+          await periodicSync.register("irru-reminder-poll", {
+            minInterval: 15 * 60 * 1000,
+          }).catch(() => undefined);
+        }
+      } catch {
+        // Service-worker delivery is an optional enhancement.
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
     if (activeConversationId === null) {
       messageRequestRef.current += 1;
       return;
@@ -432,20 +467,25 @@ export default function AssistantWorkspace() {
     });
 
     const pollDue = async () => {
+      if (reminderPollInProgressRef.current) return;
+      reminderPollInProgressRef.current = true;
       const status = notificationPermissionStatus(
         notificationApi
           ? { permission: notificationApi.permission, Notification: notificationApi }
           : undefined,
       );
       queueMicrotask(() => setNotificationStatus(status));
-      if (status !== "granted") return;
+      if (status !== "granted") {
+        reminderPollInProgressRef.current = false;
+        return;
+      }
       try {
         const due = await listDueReminders();
         for (const reminder of due) {
           await withReminderLock(window, `reminder-${reminder.id}`, async () => {
             if (!notificationApi) return;
             const claim = await claimReminderDelivery(reminder.id);
-            if (!claim.claimed) return;
+            if (!claim.claimed || !claim.claim_token) return;
             try {
               notifyWithApi(
                 {
@@ -456,18 +496,21 @@ export default function AssistantWorkspace() {
                 { body: claim.reminder.description || "IRRU reminder" },
               );
             } catch {
-              if (claim.reminder.delivered_at) {
-                await retryReminderDelivery(
-                  reminder.id,
-                  claim.reminder.delivered_at,
-                );
-              }
+              await releaseReminderDelivery(reminder.id, claim.claim_token);
+              return;
+            }
+            try {
+              await finalizeReminderDelivery(reminder.id, claim.claim_token);
+            } catch {
+              // Lease will expire; do not falsely report finalization.
             }
           });
         }
         await refreshReminders();
       } catch (requestError) {
         setError(getErrorMessage(requestError));
+      } finally {
+        reminderPollInProgressRef.current = false;
       }
     };
     queueMicrotask(() => {

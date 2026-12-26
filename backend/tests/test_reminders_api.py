@@ -58,7 +58,7 @@ def test_reminder_claim_distinguishes_new_and_already_claimed(tmp_path, monkeypa
     assert first.json()["claimed"] is True
     assert second.status_code == 200
     assert second.json()["claimed"] is False
-    assert second.json()["reason"] == "already_delivered"
+    assert second.json()["reason"] == "lease_active"
 
 
 def test_failed_delivery_can_be_retried(tmp_path, monkeypatch):
@@ -69,13 +69,17 @@ def test_failed_delivery_can_be_retried(tmp_path, monkeypatch):
     )
     reminder_id = created.json()["id"]
     claim = client.post(f"/api/v1/reminders/{reminder_id}/claim").json()
-    retried = client.post(
-        f"/api/v1/reminders/{reminder_id}/retry",
-        json={"delivered_at": claim["reminder"]["delivered_at"]},
+    released = client.post(
+        f"/api/v1/reminders/{reminder_id}/release",
+        json={"claim_token": claim["claim_token"]},
     )
-    assert retried.status_code == 200
-    assert retried.json()["status"] == "pending"
-    assert retried.json()["delivered_at"] is None
+    assert released.status_code == 200
+    assert released.json()["success"] is True
+    legacy = client.post(
+        f"/api/v1/reminders/{reminder_id}/retry",
+        json={"delivered_at": "2020-01-01T10:00:00+00:00"},
+    )
+    assert legacy.status_code == 410
 
 
 def test_reminder_due_at_cannot_be_cleared(tmp_path, monkeypatch):
@@ -89,3 +93,47 @@ def test_reminder_due_at_cannot_be_cleared(tmp_path, monkeypatch):
         json={"due_at": None},
     )
     assert response.status_code == 422
+
+
+def test_lease_finalize_and_release_api(tmp_path, monkeypatch):
+    monkeypatch.setattr(memory, "DATABASE_PATH", tmp_path / "reminder-lease-api.db")
+    created = client.post(
+        "/api/v1/reminders",
+        json={"title": "Lease", "due_at": "2020-01-01T10:00:00+00:00"},
+    )
+    reminder_id = created.json()["id"]
+    claim = client.post(f"/api/v1/reminders/{reminder_id}/claim").json()
+    assert claim["claimed"] is True
+    assert claim["claim_token"]
+
+    wrong = client.post(
+        f"/api/v1/reminders/{reminder_id}/finalize",
+        json={"claim_token": "x" * 32},
+    )
+    assert wrong.status_code == 200
+    assert wrong.json()["success"] is False
+
+    finalized = client.post(
+        f"/api/v1/reminders/{reminder_id}/finalize",
+        json={"claim_token": claim["claim_token"]},
+    )
+    assert finalized.status_code == 200
+    assert finalized.json()["success"] is True
+    assert finalized.json()["reminder"]["status"] == "delivered"
+
+
+def test_release_api_returns_pending(tmp_path, monkeypatch):
+    monkeypatch.setattr(memory, "DATABASE_PATH", tmp_path / "reminder-release-api.db")
+    created = client.post(
+        "/api/v1/reminders",
+        json={"title": "Release", "due_at": "2020-01-01T10:00:00+00:00"},
+    )
+    reminder_id = created.json()["id"]
+    claim = client.post(f"/api/v1/reminders/{reminder_id}/claim").json()
+    released = client.post(
+        f"/api/v1/reminders/{reminder_id}/release",
+        json={"claim_token": claim["claim_token"]},
+    )
+    assert released.status_code == 200
+    assert released.json()["success"] is True
+    assert released.json()["reminder"]["status"] == "pending"

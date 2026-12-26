@@ -53,6 +53,52 @@ The frontend reminder panel supports create/edit/cancel and upcoming, due,
 and delivered views. It requests browser notification permission explicitly
 and polls due reminders while the application is open (currently 30 seconds).
 Browser notifications cannot be delivered while the frontend is closed.
+
+### Milestone 2.1.1 crash-safe delivery leases
+
+Reminder delivery uses a temporary SQLite-backed lease (default 120 seconds,
+configurable with `IRRU_REMINDER_LEASE_SECONDS`). Claim acquisition stores an
+unpredictable token, claim timestamp, and UTC lease-expiration timestamp.
+Public reminder statuses remain `pending`, `delivered`, and `cancelled`.
+
+- Due reminder retrieval includes pending reminders with no active lease or an
+  expired lease, and excludes active leased reminders.
+- Claiming is atomic and enforces cancellation, delivered status, active leases,
+  and expiry takeover.
+- Finalization requires a matching token and unexpired lease.
+- Notification-construction failure releases only the matching token-owned
+  lease, leaving the reminder pending.
+- Expired abandoned claims are recovered by normal polling; no background
+  scheduler is required.
+- The legacy timestamp retry endpoint is disabled (410); use token-owned
+  finalization/release endpoints.
+
+API additions:
+
+- `POST /api/v1/reminders/{id}/claim`
+- `POST /api/v1/reminders/{id}/finalize`
+- `POST /api/v1/reminders/{id}/release`
+
+This provides at-least-once browser delivery. A browser crash after notification
+construction but before finalization can produce a duplicate notification after
+lease expiry. Notification construction does not guarantee that the user saw or
+acknowledged the notification.
+
+### Optional service-worker delivery
+
+IRRU registers a best-effort reminder service worker and stores the configured
+API base locally in the worker cache. When supported by the browser, it uses
+Periodic Background Sync (plus Background Sync) to poll reminders while the
+Next.js page is closed, if the browser/OS and browser process remain available.
+The worker uses the same SQLite lease/claim/finalize/release API as the page.
+
+This removes the page-open-only limitation for browsers that keep a service
+worker eligible and running, but cannot guarantee delivery: a fully closed
+browser process, stopped OS, unsupported/disabled worker APIs, or blocked
+background activity may prevent execution. A browser Notification API still
+cannot report that the user saw or acknowledged a notification. At-least-once
+duplicate possibilities remain after crashes between notification construction
+and backend finalization.
 Duplicate frontend refreshes/tabs are additionally guarded with local storage,
 while backend delivery remains the authoritative idempotent claim.
 

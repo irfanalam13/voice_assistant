@@ -14,3 +14,14 @@ export function notifyWithApi(
   title: string,
   options?: NotificationOptions,
 ): Notification;
+
+export function runReminderDeliveryFlow(options: {
+  notificationApi: {
+    permission: NotificationPermission;
+    Notification: typeof Notification;
+  };
+  reminder: { id: number; title: string; description?: string };
+  claim: { claimed: boolean; claim_token: string | null };
+  finalize: (id: number, token: string) => Promise<unknown>;
+  release: (id: number, token: string) => Promise<unknown>;
+}): Promise<{ status: string; [key: string]: unknown }>;

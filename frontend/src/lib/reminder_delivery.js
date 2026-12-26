@@ -12,8 +12,25 @@ export async function withReminderLock(browser, key, callback) {
 
   const storageKey = `irru-lock-${key}`;
   const token = `${Date.now()}-${Math.random()}`;
+  const now = Date.now();
   let channel = null;
   let contested = false;
+  try {
+    const existingLock = browser.localStorage?.getItem(storageKey);
+    if (existingLock) {
+      const timestamp = Number(existingLock.split("|")[1]);
+      if (
+        Number.isFinite(timestamp) &&
+        now - timestamp < 30_000
+      ) {
+        channel?.close();
+        return { skipped: true };
+      }
+      browser.localStorage?.removeItem(storageKey);
+    }
+  } catch {
+    // Continue with the in-tab coordination mechanisms.
+  }
   try {
     if (typeof browser.BroadcastChannel === "function") {
       channel = new browser.BroadcastChannel(`irru-locks-${key}`);
@@ -22,7 +39,7 @@ export async function withReminderLock(browser, key, callback) {
           if (event.data.action === "acquired") contested = true;
           if (
             event.data.action === "request" &&
-            browser.localStorage?.getItem(storageKey) === token
+            browser.localStorage?.getItem(storageKey)?.startsWith(`${token}|`)
           ) {
             channel.postMessage({ token, action: "acquired" });
           }
@@ -52,12 +69,12 @@ export async function withReminderLock(browser, key, callback) {
   }
 
   try {
-    browser.localStorage?.setItem(storageKey, token);
+    browser.localStorage?.setItem(storageKey, `${token}|${now}`);
   } catch {
     channel?.close();
     return { skipped: true };
   }
-  if (browser.localStorage?.getItem(storageKey) !== token) {
+  if (!browser.localStorage?.getItem(storageKey)?.startsWith(`${token}|`)) {
     channel?.close();
     return { skipped: true };
   }
@@ -68,7 +85,7 @@ export async function withReminderLock(browser, key, callback) {
     return await callback();
   } finally {
     try {
-      if (browser.localStorage?.getItem(storageKey) === token) {
+      if (browser.localStorage?.getItem(storageKey)?.startsWith(`${token}|`)) {
         browser.localStorage.removeItem(storageKey);
       }
     } catch {
@@ -87,4 +104,41 @@ export function notifyWithApi(notificationApi, title, options) {
     throw new Error("Notification API is unavailable.");
   }
   return new notificationApi.Notification(title, options);
+}
+
+export async function runReminderDeliveryFlow({
+  notificationApi,
+  reminder,
+  claim,
+  finalize,
+  release,
+}) {
+  if (notificationPermissionStatus(notificationApi) !== "granted") {
+    return { status: "permission-not-granted" };
+  }
+  if (!claim.claimed || !claim.claim_token) {
+    return { status: "not-acquired" };
+  }
+  try {
+    notifyWithApi(
+      notificationApi,
+      reminder.title,
+      { body: reminder.description || "IRRU reminder" },
+    );
+  } catch (error) {
+    try {
+      await release(reminder.id, claim.claim_token);
+    } catch {
+      // Leave the backend lease to expire.
+    }
+    return { status: "notification-failed", error };
+  }
+  try {
+    const result = await finalize(reminder.id, claim.claim_token);
+    return result?.success
+      ? { status: "delivered" }
+      : { status: "finalization-failed", result };
+  } catch (error) {
+    return { status: "finalization-error", error };
+  }
 }

@@ -63,7 +63,26 @@ class ReminderClaimResponse(BaseModel):
     reminder: ReminderResponse
     claimed: bool
     reason: str | None = None
+    claim_token: str | None = None
 
 
 class ReminderRetryRequest(BaseModel):
     delivered_at: str = Field(min_length=1)
+
+
+class ReminderTokenRequest(BaseModel):
+    claim_token: str = Field(min_length=16, max_length=256)
+
+    @field_validator("claim_token")
+    @classmethod
+    def validate_claim_token(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Claim token cannot be empty.")
+        return value
+
+
+class ReminderDeliveryResult(BaseModel):
+    success: bool
+    reason: str | None = None
+    reminder: ReminderResponse | None = None
