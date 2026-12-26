@@ -98,6 +98,10 @@ API base locally in the worker cache.
   `registration.sync` is available. Support and scheduling are browser and OS
   dependent and not guaranteed.
 
+The installed worker caches the app shell and Next.js static assets for
+best-effort offline interface loading. API data is not guaranteed offline;
+mutating actions require connectivity, and the UI shows an offline status.
+
 The worker uses the same SQLite lease/claim/finalize/release API as the page.
 
 This removes the page-open-only limitation for browsers that keep a service
@@ -131,6 +135,51 @@ idempotency remains authoritative. Clearing `due_at` is unsupported and the
 frontend prevents sending null.
 
 Browser notifications cannot be delivered while the frontend is closed.
+
+## Milestone 2.2 — Daily planning and morning briefing
+
+IRRU includes a read-only planning aggregation service under `app/planning/`.
+It combines existing task and reminder records without duplicating them:
+
+- overdue, today's, and seven-day upcoming tasks;
+- tasks without deadlines;
+- tasks completed on the selected local day;
+- pending reminders due today/upcoming;
+- deterministic top recommendations.
+
+The configured `IRRU_TIMEZONE` (default `Asia/Kathmandu`) defines local day
+boundaries. UTC timestamps are converted before day classification, and aware
+timezone boundaries are used so DST transitions are handled by `zoneinfo`.
+The planner supports an optional strict `YYYY-MM-DD` date query.
+
+API:
+
+- `GET /api/v1/planning/briefing`
+- `GET /api/v1/planning/briefing?date=YYYY-MM-DD`
+
+Natural-language tool `daily_briefing` supports requests including:
+
+- "What should I focus on today?"
+- "Give me my daily briefing."
+- "What are my priorities today?"
+- "Show my overdue tasks."
+- "What do I have scheduled for tomorrow?"
+- "Summarize my progress today."
+
+Priority recommendations are deterministic from overdue status, deadline
+proximity, priority, and task status. The LLM may phrase results but cannot
+invent or overwrite task/reminder records.
+
+Known limitations:
+
+- The briefing is a point-in-time snapshot and is not an automatic scheduler.
+- "Upcoming" tasks/reminders uses the next seven local calendar days after the
+  selected day.
+- Recommendations are intentionally simple and explainable, not learned ML
+  predictions.
+- DST-aware zone boundaries are calculated, but unusual timezone/date
+  transitions or nonexistent local instants remain subject to Python timezone
+  behavior.
 
 ## Project goal
 

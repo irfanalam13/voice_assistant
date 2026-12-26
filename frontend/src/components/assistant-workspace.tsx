@@ -35,8 +35,10 @@ import {
   releaseReminderDelivery,
   createReminder,
   updateReminder,
+  getDailyBriefing,
   type AssistantTask,
   type AssistantReminder,
+  type DailyBriefing,
 } from "@/lib/api";
 import { formatUtcForZone, zonedDateTimeToUtc } from "@/lib/timezone";
 import {
@@ -231,6 +233,10 @@ export default function AssistantWorkspace() {
   const [reminderFilter, setReminderFilter] = useState<
     "upcoming" | "due" | "delivered"
   >("upcoming");
+  const [showBriefing, setShowBriefing] = useState(false);
+  const [briefing, setBriefing] = useState<DailyBriefing | null>(null);
+  const [briefingLoading, setBriefingLoading] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
   const [notificationStatus, setNotificationStatus] =
     useState("unsupported");
   const reminderPollInProgressRef = useRef(false);
@@ -403,6 +409,17 @@ export default function AssistantWorkspace() {
   }, []);
 
   useEffect(() => {
+    const updateOffline = () => setIsOffline(!navigator.onLine);
+    updateOffline();
+    window.addEventListener("online", updateOffline);
+    window.addEventListener("offline", updateOffline);
+    return () => {
+      window.removeEventListener("online", updateOffline);
+      window.removeEventListener("offline", updateOffline);
+    };
+  }, []);
+
+  useEffect(() => {
     if (activeConversationId === null) {
       messageRequestRef.current += 1;
       return;
@@ -463,6 +480,24 @@ export default function AssistantWorkspace() {
       void refreshReminders();
     });
   }, [showReminders, refreshReminders]);
+
+  const refreshBriefing = useCallback(async () => {
+    setBriefingLoading(true);
+    try {
+      setBriefing(await getDailyBriefing());
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setBriefingLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showBriefing) return;
+    queueMicrotask(() => {
+      void refreshBriefing();
+    });
+  }, [showBriefing, refreshBriefing]);
 
   useEffect(() => {
     const notificationApi =
@@ -1001,9 +1036,77 @@ export default function AssistantWorkspace() {
           >
             Reminders
           </button>
+          <button
+            className="task-panel-button"
+            onClick={() => setShowBriefing((current) => !current)}
+            type="button"
+          >
+            Briefing
+          </button>
         </header>
 
         <div aria-live="polite" className="chat-content">
+          {isOffline && (
+            <div className="offline-banner" role="status">
+              Offline — cached interface is available; changes require a connection.
+            </div>
+          )}
+          {showBriefing && (
+            <section className="task-panel" aria-label="Daily briefing">
+              <div className="task-panel-heading">
+                <h2>Daily Briefing</h2>
+                <button type="button" onClick={() => void refreshBriefing()}>
+                  Refresh
+                </button>
+              </div>
+              {briefingLoading && (
+                <div className="briefing-loading" role="status" aria-label="Loading briefing" />
+              )}
+              {!briefingLoading && !briefing && (
+                <p className="task-empty">No briefing data available.</p>
+              )}
+              {briefing && (
+                <div className="briefing-grid">
+                  <div>
+                    <strong>{briefing.local_date}</strong>
+                    <span>{briefing.timezone}</span>
+                  </div>
+                  <div>
+                    <h3>Top priorities</h3>
+                    {briefing.recommended_priorities.length === 0 && (
+                      <p className="task-empty">No active recommendations.</p>
+                    )}
+                    {briefing.recommended_priorities.map((item) => (
+                      <p key={item.task.id}>
+                        {item.task.title} — {item.reason}
+                      </p>
+                    ))}
+                  </div>
+                  <div>
+                    <h3>Overdue</h3>
+                    {briefing.overdue_tasks.map((task) => <p key={task.id}>{task.title}</p>)}
+                    {briefing.overdue_tasks.length === 0 && <p className="task-empty">None</p>}
+                  </div>
+                  <div>
+                    <h3>Today</h3>
+                    {briefing.today_tasks.map((task) => <p key={task.id}>{task.title}</p>)}
+                    {briefing.today_tasks.length === 0 && <p className="task-empty">Nothing scheduled</p>}
+                  </div>
+                  <div>
+                    <h3>Upcoming</h3>
+                    {briefing.upcoming_tasks.map((task) => <p key={task.id}>{task.title}</p>)}
+                    {briefing.upcoming_tasks.length === 0 && <p className="task-empty">None</p>}
+                  </div>
+                  <div>
+                    <h3>Reminders today</h3>
+                    {briefing.today_reminders.map((reminder) => <p key={reminder.id}>{reminder.title}</p>)}
+                    {briefing.today_reminders.length === 0 && <p className="task-empty">None</p>}
+                  </div>
+                  <p>Completed today: {briefing.counts.completed_today}</p>
+                </div>
+              )}
+            </section>
+          )}
           {showReminders && (
             <section className="task-panel" aria-label="Reminders">
               <div className="task-panel-heading">

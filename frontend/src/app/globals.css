@@ -888,6 +888,57 @@ textarea:focus-visible {
   resize: vertical;
 }
 
+.briefing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.briefing-grid h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.briefing-grid p {
+  margin: 4px 0;
+  font-size: 12px;
+}
+
+.offline-banner {
+  margin: 12px 16px 0;
+  border: 1px solid rgba(255, 196, 87, 0.35);
+  border-radius: 10px;
+  background: rgba(255, 196, 87, 0.09);
+  color: #d8c69f;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.briefing-loading {
+  display: grid;
+  gap: 8px;
+  min-height: 72px;
+}
+
+.briefing-loading::before,
+.briefing-loading::after {
+  content: "";
+  display: block;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(167, 223, 181, 0.12);
+  animation: briefing-pulse 1.2s ease-in-out infinite alternate;
+}
+
+.briefing-loading::after {
+  width: 72%;
+}
+
+@keyframes briefing-pulse {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+
 .privacy-note {
   margin: 10px 0 0;
   color: #657168;
@@ -968,6 +1019,23 @@ textarea:focus-visible {
     justify-content: flex-start;
     gap: 11px;
     padding: 0 16px;
+  }
+
+  .chat-header {
+    flex-wrap: wrap;
+    min-height: 96px;
+  }
+
+  .chat-header .task-panel-button {
+    min-height: 34px;
+  }
+
+  .briefing-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .task-panel {
+    max-height: calc(100vh - 170px);
   }
 
   .chat-heading {

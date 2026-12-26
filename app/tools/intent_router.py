@@ -186,6 +186,19 @@ def detect_tool_intent(message: str) -> dict | None:
     if not isinstance(message, str) or not message.strip():
         return None
 
+    lower = message.lower()
+    if re.search(
+        r"\b(what should i focus on today|daily briefing|priorities today|"
+        r"overdue tasks|scheduled for tomorrow|summarize my progress today)\b",
+        lower,
+    ):
+        arguments = {}
+        if "scheduled for tomorrow" in lower:
+            arguments["date"] = "tomorrow"
+        elif "today" in lower or "daily briefing" in lower:
+            arguments["date"] = "today"
+        return {"tool_name": "daily_briefing", "arguments": arguments}
+
     reminder_intent = detect_reminder_intent(message)
     if reminder_intent is not None:
         return reminder_intent

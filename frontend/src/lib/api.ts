@@ -44,6 +44,24 @@ export type AssistantReminder = {
   delivered_at: string | null;
 };
 
+export type DailyBriefing = {
+  local_date: string;
+  timezone: string;
+  overdue_tasks: AssistantTask[];
+  today_tasks: AssistantTask[];
+  upcoming_tasks: AssistantTask[];
+  tasks_without_deadlines: AssistantTask[];
+  completed_today: AssistantTask[];
+  today_reminders: AssistantReminder[];
+  upcoming_reminders: AssistantReminder[];
+  recommended_priorities: Array<{
+    task: AssistantTask;
+    score: number;
+    reason: string;
+  }>;
+  counts: Record<string, number>;
+};
+
 type ErrorBody = {
   detail?: string | Array<{ msg?: string }>;
 };
@@ -245,6 +263,11 @@ export function getConfiguredTimezone(): Promise<string> {
   return request<{ timezone: string }>("/api/v1/config/timezone").then(
     ({ timezone }) => timezone,
   );
+}
+
+export function getDailyBriefing(date?: string): Promise<DailyBriefing> {
+  const query = date ? `?date=${encodeURIComponent(date)}` : "";
+  return request(`/api/v1/planning/briefing${query}`);
 }
 
 export function listReminders(

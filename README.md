@@ -93,6 +93,18 @@ Task API endpoints:
 - `POST /api/v1/tasks/{task_id}/complete`
 - `DELETE /api/v1/tasks/{task_id}?confirm=true`
 
+## Daily planning
+
+The read-only planning endpoint aggregates existing tasks and reminders:
+
+- `GET /api/v1/planning/briefing`
+- `GET /api/v1/planning/briefing?date=YYYY-MM-DD`
+
+Supported natural-language examples include "Give me my daily briefing",
+"What should I focus on today?", "Show my overdue tasks", "What are my priorities
+today?", "What do I have scheduled for tomorrow?", and "Summarize my progress
+today".
+
 ## Configuration
 
 Audio settings are documented in [.env.example](.env.example). Existing

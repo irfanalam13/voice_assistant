@@ -95,6 +95,27 @@ def build_tool_response(tool_result: dict) -> str:
             return "Reminder not found."
         return f"Updated reminder #{reminder['id']}: {reminder['title']}."
 
+    if tool_name == "daily_briefing":
+        counts = result["counts"]
+        priorities = result["recommended_priorities"]
+        lines = [
+            f"Daily briefing for {result['local_date']} ({result['timezone']}):",
+            (
+                f"{counts['overdue_tasks']} overdue, "
+                f"{counts['today_tasks']} due today, "
+                f"{counts['completed_today']} completed today."
+            ),
+        ]
+        if priorities:
+            lines.append("Top priorities:")
+            lines.extend(
+                f"- {item['task']['title']} ({item['reason']})"
+                for item in priorities
+            )
+        else:
+            lines.append("No active dated tasks are currently recommended.")
+        return "\n".join(lines)
+
     return "The tool completed successfully."
 
 

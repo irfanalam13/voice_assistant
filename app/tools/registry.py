@@ -17,6 +17,11 @@ from app.tools.reminder_tools import (
     reminder_due,
     reminder_deliver,
 )
+from app.planning.service import build_daily_briefing
+
+
+def daily_briefing(date=None) -> dict:
+    return build_daily_briefing(date)
 
 
 TOOLS = {
@@ -105,6 +110,12 @@ TOOLS = {
         "description": "Mark a reminder delivered.",
         "function": reminder_deliver,
         "required_arguments": {"reminder_id"},
+    },
+    "daily_briefing": {
+        "description": "Build a deterministic daily task and reminder briefing.",
+        "function": daily_briefing,
+        "required_arguments": set(),
+        "optional_arguments": {"date"},
     },
 }
 

@@ -1,5 +1,50 @@
 const DEFAULT_API_BASE = "http://127.0.0.1:8000";
 let apiBase = DEFAULT_API_BASE;
+const APP_SHELL_CACHE = "irru-app-shell-v1";
+
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  if (request.method !== "GET") return;
+  const url = new URL(request.url);
+
+  if (request.mode === "navigate") {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          const copy = response.clone();
+          caches.open(APP_SHELL_CACHE).then((cache) => cache.put("/", copy));
+          return response;
+        })
+        .catch(async () =>
+          (await caches.match("/", { cacheName: APP_SHELL_CACHE })) ||
+          (await caches.match(request)) ||
+          Response.error(),
+        ),
+    );
+    return;
+  }
+
+  if (
+    url.origin === self.location.origin &&
+    (
+      ["/", "/manifest.webmanifest"].includes(url.pathname) ||
+      url.pathname.startsWith("/_next/static/")
+    )
+  ) {
+    event.respondWith(
+      caches.match(request).then(async (cached) => {
+        if (cached) return cached;
+        const response = await fetch(request);
+        if (response.ok) {
+          const copy = response.clone();
+          const cache = await caches.open(APP_SHELL_CACHE);
+          await cache.put(request, copy);
+        }
+        return response;
+      }),
+    );
+  }
+});
 
 async function loadApiBase() {
   try {
@@ -100,7 +145,18 @@ async function pollReminders() {
 }
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(APP_SHELL_CACHE);
+      try {
+        await cache.add("/");
+        await cache.add("/manifest.webmanifest");
+      } catch {
+        // Offline shell caching is best-effort.
+      }
+      await self.skipWaiting();
+    })(),
+  );
 });
 
 self.addEventListener("message", (event) => {

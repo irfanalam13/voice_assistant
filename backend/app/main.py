@@ -3,6 +3,7 @@ import binascii
 import io
 import sqlite3
 import tempfile
+from datetime import date as date_type
 from pathlib import Path as FilePath
 from typing import Annotated
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -55,6 +56,7 @@ from backend.app.schemas.reminders import (
     ReminderTokenRequest,
     ReminderDeliveryResult,
 )
+from app.planning.service import build_daily_briefing
 from backend.app.services.chat import process_chat_message
 
 app = FastAPI(
@@ -91,6 +93,27 @@ def get_configured_timezone() -> dict[str, str]:
             detail=f"Configured timezone '{timezone_name}' is invalid.",
         ) from error
     return {"timezone": timezone_name}
+
+
+@app.get("/api/v1/planning/briefing")
+def daily_briefing_endpoint(date: str | None = Query(default=None)) -> dict:
+    if date is not None:
+        try:
+            parsed = date_type.fromisoformat(date)
+        except ValueError as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Date must use YYYY-MM-DD format.",
+            ) from error
+        if parsed.isoformat() != date:
+            raise HTTPException(
+                status_code=422,
+                detail="Date must use YYYY-MM-DD format.",
+            )
+    try:
+        return build_daily_briefing(date)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.post("/api/v1/reminders", response_model=ReminderResponse, status_code=201)
