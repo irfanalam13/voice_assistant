@@ -33,6 +33,17 @@ export type AssistantTask = {
   completed_at: string | null;
 };
 
+export type AssistantReminder = {
+  id: number;
+  title: string;
+  description: string;
+  due_at: string;
+  status: "pending" | "delivered" | "cancelled";
+  created_at: string;
+  updated_at: string;
+  delivered_at: string | null;
+};
+
 type ErrorBody = {
   detail?: string | Array<{ msg?: string }>;
 };
@@ -234,4 +245,55 @@ export function getConfiguredTimezone(): Promise<string> {
   return request<{ timezone: string }>("/api/v1/config/timezone").then(
     ({ timezone }) => timezone,
   );
+}
+
+export function listReminders(
+  status?: "pending" | "delivered" | "cancelled",
+): Promise<AssistantReminder[]> {
+  const query = status ? `?status=${status}` : "";
+  return request(`/api/v1/reminders${query}`);
+}
+
+export function listDueReminders(): Promise<AssistantReminder[]> {
+  return request("/api/v1/reminders/due");
+}
+
+export function createReminder(
+  title: string,
+  dueAt: string,
+  description = "",
+): Promise<AssistantReminder> {
+  return request("/api/v1/reminders", {
+    method: "POST",
+    body: JSON.stringify({ title, description, due_at: dueAt }),
+  });
+}
+
+export function updateReminder(
+  reminderId: number,
+  updates: {
+    title?: string;
+    description?: string;
+    due_at?: string | null;
+    status?: "pending" | "delivered" | "cancelled";
+  },
+): Promise<AssistantReminder> {
+  return request(`/api/v1/reminders/${reminderId}`, {
+    method: "PATCH",
+    body: JSON.stringify(updates),
+  });
+}
+
+export function cancelReminder(reminderId: number): Promise<AssistantReminder> {
+  return request(`/api/v1/reminders/${reminderId}/cancel`, {
+    method: "POST",
+  });
+}
+
+export function markReminderDelivered(
+  reminderId: number,
+): Promise<AssistantReminder> {
+  return request(`/api/v1/reminders/${reminderId}/delivered`, {
+    method: "POST",
+  });
 }

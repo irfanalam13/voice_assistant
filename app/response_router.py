@@ -76,6 +76,25 @@ def build_tool_response(tool_result: dict) -> str:
     if tool_name == "task_delete":
         return "Task deleted."
 
+    if tool_name == "reminder_create":
+        reminder = tool_result["result"]
+        return f"Created reminder #{reminder['id']}: {reminder['title']}."
+
+    if tool_name == "reminder_list":
+        reminder_list = tool_result["result"]
+        if not reminder_list:
+            return "There are no matching reminders."
+        return "Reminders:\n" + "\n".join(
+            f"{item['id']}. {item['title']} [{item['status']}]"
+            for item in reminder_list
+        )
+
+    if tool_name in {"reminder_update", "reminder_cancel", "reminder_deliver"}:
+        reminder = tool_result["result"]
+        if reminder is None:
+            return "Reminder not found."
+        return f"Updated reminder #{reminder['id']}: {reminder['title']}."
+
     return "The tool completed successfully."
 
 

@@ -1,6 +1,7 @@
 import re
 
 from app.tools.task_intents import detect_task_intent
+from app.tools.reminder_intents import detect_reminder_intent
 
 
 DATETIME_PATTERNS = [
@@ -184,6 +185,10 @@ def detect_tool_intent(message: str) -> dict | None:
 
     if not isinstance(message, str) or not message.strip():
         return None
+
+    reminder_intent = detect_reminder_intent(message)
+    if reminder_intent is not None:
+        return reminder_intent
 
     task_intent = detect_task_intent(message)
     if task_intent is not None:

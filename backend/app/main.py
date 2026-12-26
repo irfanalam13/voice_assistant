@@ -30,6 +30,7 @@ from app.memory import (
     rename_conversation,
 )
 from app import tasks
+from app import reminders
 from backend.app.schemas.chat import ChatRequest, ChatResponse
 from backend.app.schemas.conversations import (
     ConversationChatResponse,
@@ -44,6 +45,11 @@ from backend.app.schemas.tasks import (
     TaskCreateRequest,
     TaskResponse,
     TaskUpdateRequest,
+)
+from backend.app.schemas.reminders import (
+    ReminderCreateRequest,
+    ReminderResponse,
+    ReminderUpdateRequest,
 )
 from backend.app.services.chat import process_chat_message
 
@@ -81,6 +87,90 @@ def get_configured_timezone() -> dict[str, str]:
             detail=f"Configured timezone '{timezone_name}' is invalid.",
         ) from error
     return {"timezone": timezone_name}
+
+
+@app.post("/api/v1/reminders", response_model=ReminderResponse, status_code=201)
+def create_reminder_endpoint(request: ReminderCreateRequest) -> ReminderResponse:
+    try:
+        reminder = reminders.create_reminder(
+            request.title,
+            request.description,
+            request.due_at,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=500, detail="Reminder database operation failed.") from error
+    return ReminderResponse(**reminder)
+
+
+@app.get("/api/v1/reminders", response_model=list[ReminderResponse])
+def list_reminders_endpoint(status: str | None = Query(default=None)) -> list[ReminderResponse]:
+    try:
+        return [ReminderResponse(**reminder) for reminder in reminders.list_reminders(status=status)]
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=500, detail="Reminder database operation failed.") from error
+
+
+@app.get("/api/v1/reminders/due", response_model=list[ReminderResponse])
+def list_due_reminders_endpoint() -> list[ReminderResponse]:
+    try:
+        return [ReminderResponse(**reminder) for reminder in reminders.due_reminders()]
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=500, detail="Reminder database operation failed.") from error
+
+
+@app.get("/api/v1/reminders/{reminder_id}", response_model=ReminderResponse)
+def get_reminder_endpoint(reminder_id: Annotated[int, Path(gt=0)]) -> ReminderResponse:
+    reminder = reminders.get_reminder(reminder_id)
+    if reminder is None:
+        raise HTTPException(status_code=404, detail="Reminder not found.")
+    return ReminderResponse(**reminder)
+
+
+@app.patch("/api/v1/reminders/{reminder_id}", response_model=ReminderResponse)
+def update_reminder_endpoint(
+    reminder_id: Annotated[int, Path(gt=0)],
+    request: ReminderUpdateRequest,
+) -> ReminderResponse:
+    try:
+        due_at = (
+            request.due_at
+            if "due_at" in request.model_fields_set
+            else reminders._UNSET
+        )
+        reminder = reminders.update_reminder(
+            reminder_id,
+            title=request.title,
+            description=request.description,
+            due_at=due_at,
+            status=request.status,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=500, detail="Reminder database operation failed.") from error
+    if reminder is None:
+        raise HTTPException(status_code=404, detail="Reminder not found.")
+    return ReminderResponse(**reminder)
+
+
+@app.post("/api/v1/reminders/{reminder_id}/cancel", response_model=ReminderResponse)
+def cancel_reminder_endpoint(reminder_id: Annotated[int, Path(gt=0)]) -> ReminderResponse:
+    reminder = reminders.cancel_reminder(reminder_id)
+    if reminder is None:
+        raise HTTPException(status_code=404, detail="Reminder not found.")
+    return ReminderResponse(**reminder)
+
+
+@app.post("/api/v1/reminders/{reminder_id}/delivered", response_model=ReminderResponse)
+def deliver_reminder_endpoint(reminder_id: Annotated[int, Path(gt=0)]) -> ReminderResponse:
+    reminder = reminders.claim_delivered(reminder_id)
+    if reminder is None:
+        raise HTTPException(status_code=404, detail="Reminder not found.")
+    return ReminderResponse(**reminder)
 
 
 @app.post("/api/v1/tasks", response_model=TaskResponse, status_code=201)

@@ -8,6 +8,15 @@ from app.tools.task_tools import (
     task_complete,
     task_delete,
 )
+from app.tools.reminder_tools import (
+    reminder_create,
+    reminder_list,
+    reminder_get,
+    reminder_update,
+    reminder_cancel,
+    reminder_due,
+    reminder_deliver,
+)
 
 
 TOOLS = {
@@ -58,6 +67,44 @@ TOOLS = {
         "function": task_delete,
         "required_arguments": {"task_id"},
         "optional_arguments": {"confirmed"},
+    },
+    "reminder_create": {
+        "description": "Create a reminder.",
+        "function": reminder_create,
+        "required_arguments": {"title", "due_at"},
+        "optional_arguments": {"description"},
+    },
+    "reminder_list": {
+        "description": "List reminders.",
+        "function": reminder_list,
+        "required_arguments": set(),
+        "optional_arguments": {"status"},
+    },
+    "reminder_get": {
+        "description": "Retrieve a reminder.",
+        "function": reminder_get,
+        "required_arguments": {"reminder_id"},
+    },
+    "reminder_update": {
+        "description": "Update a reminder.",
+        "function": reminder_update,
+        "required_arguments": {"reminder_id"},
+        "optional_arguments": {"title", "description", "due_at", "status"},
+    },
+    "reminder_cancel": {
+        "description": "Cancel a reminder.",
+        "function": reminder_cancel,
+        "required_arguments": {"reminder_id"},
+    },
+    "reminder_due": {
+        "description": "List due reminders.",
+        "function": reminder_due,
+        "required_arguments": set(),
+    },
+    "reminder_deliver": {
+        "description": "Mark a reminder delivered.",
+        "function": reminder_deliver,
+        "required_arguments": {"reminder_id"},
     },
 }
 

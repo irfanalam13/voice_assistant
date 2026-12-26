@@ -27,6 +27,34 @@ editing, completion, deadline clearing, and confirmed deletion.
 
 Last updated: 2026-12-26
 
+## Persistent reminders — Milestone 2
+
+IRRU stores reminders separately from tasks in a SQLite `reminders` table.
+Reminder deadlines are timezone-aware UTC values and statuses are `pending`,
+`delivered`, or `cancelled`. Delivery claims use a SQLite `BEGIN IMMEDIATE`
+transaction and are idempotent; concurrent/duplicate requests cannot normally
+change a pending reminder into more than one delivered record.
+
+API endpoints:
+
+- `POST /api/v1/reminders` — create
+- `GET /api/v1/reminders` — list, optionally by status
+- `GET /api/v1/reminders/due` — retrieve due pending reminders
+- `GET /api/v1/reminders/{id}` — retrieve
+- `PATCH /api/v1/reminders/{id}` — update
+- `POST /api/v1/reminders/{id}/cancel` — cancel
+- `POST /api/v1/reminders/{id}/delivered` — atomically claim delivery
+
+The frontend reminder panel supports create/edit/cancel and upcoming, due,
+and delivered views. It requests browser notification permission explicitly
+and polls due reminders while the application is open (currently 30 seconds).
+Browser notifications cannot be delivered while the frontend is closed.
+Duplicate frontend refreshes/tabs are additionally guarded with local storage,
+while backend delivery remains the authoritative idempotent claim.
+
+No reminders are mixed with task deadlines, and no recurring reminders,
+Redis, Celery, or cloud services are used.
+
 ## Project goal
 
 Build IRRU, a local-first personal AI assistant, from production-ready

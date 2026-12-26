@@ -17,7 +17,7 @@ def handle_tool_request(message: str) -> dict | None:
     tool_name = intent["tool_name"]
     arguments = intent["arguments"]
 
-    if tool_name == "task_needs_clarification":
+    if tool_name in {"task_needs_clarification", "reminder_needs_clarification"}:
         return {
             "status": "NEEDS_CLARIFICATION",
             "tool_name": tool_name,

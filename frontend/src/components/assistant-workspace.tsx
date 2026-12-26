@@ -27,7 +27,14 @@ import {
   deleteTask,
   getConfiguredTimezone,
   updateTask,
+  listReminders,
+  listDueReminders,
+  cancelReminder,
+  markReminderDelivered,
+  createReminder,
+  updateReminder,
   type AssistantTask,
+  type AssistantReminder,
 } from "@/lib/api";
 import { formatUtcForZone, zonedDateTimeToUtc } from "@/lib/timezone";
 
@@ -212,6 +219,11 @@ export default function AssistantWorkspace() {
     status: AssistantTask["status"];
     dueAt: string;
   } | null>(null);
+  const [showReminders, setShowReminders] = useState(false);
+  const [reminders, setReminders] = useState<AssistantReminder[]>([]);
+  const [reminderFilter, setReminderFilter] = useState<
+    "upcoming" | "due" | "delivered"
+  >("upcoming");
 
   const activeConversationRef = useRef<number | null>(null);
   const workspaceRequestRef = useRef(0);
@@ -376,6 +388,64 @@ export default function AssistantWorkspace() {
       });
     }
   }, [showTasks, refreshTasks]);
+
+  const refreshReminders = useCallback(async () => {
+    try {
+      if (reminderFilter === "due") {
+        setReminders(await listDueReminders());
+      } else if (reminderFilter === "delivered") {
+        setReminders(await listReminders("delivered"));
+      } else {
+        setReminders(await listReminders("pending"));
+      }
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    }
+  }, [reminderFilter]);
+
+  useEffect(() => {
+    if (!showReminders) return;
+    queueMicrotask(() => {
+      void refreshReminders();
+    });
+  }, [showReminders, refreshReminders]);
+
+  useEffect(() => {
+    const pollDue = async () => {
+      try {
+        const due = await listDueReminders();
+        for (const reminder of due) {
+          const deliveredKey = `irru-delivered-${reminder.id}`;
+          if (window.localStorage.getItem(deliveredKey)) continue;
+          window.localStorage.setItem(deliveredKey, "1");
+          try {
+            const delivered = await markReminderDelivered(reminder.id);
+            if (
+              "Notification" in window &&
+              Notification.permission === "granted"
+            ) {
+              new Notification(delivered.title, {
+                body: delivered.description || "IRRU reminder",
+              });
+            }
+          } catch (requestError) {
+            window.localStorage.removeItem(deliveredKey);
+            throw requestError;
+          }
+        }
+        await refreshReminders();
+      } catch (requestError) {
+        setError(getErrorMessage(requestError));
+      }
+    };
+    queueMicrotask(() => {
+      void pollDue();
+    });
+    const poll = window.setInterval(() => {
+      void pollDue();
+    }, 30000);
+    return () => window.clearInterval(poll);
+  }, [refreshReminders]);
 
   const activeConversation = conversations.find(
     (conversation) => conversation.id === activeConversationId,
@@ -849,9 +919,117 @@ export default function AssistantWorkspace() {
           >
             Tasks
           </button>
+          <button
+            className="task-panel-button"
+            onClick={() => setShowReminders((current) => !current)}
+            type="button"
+          >
+            Reminders
+          </button>
         </header>
 
         <div aria-live="polite" className="chat-content">
+          {showReminders && (
+            <section className="task-panel" aria-label="Reminders">
+              <div className="task-panel-heading">
+                <h2>Reminders</h2>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const title = window.prompt("Reminder title");
+                    if (!title?.trim()) return;
+                    const localDue = window.prompt("Deadline (configured-zone YYYY-MM-DDTHH:mm)");
+                    if (!localDue) return;
+                    try {
+                      await createReminder(title.trim(), zonedDateTimeToUtc(localDue, irruTimezone));
+                      await refreshReminders();
+                    } catch (requestError) {
+                      setError(getErrorMessage(requestError));
+                    }
+                  }}
+                >
+                  New reminder
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if ("Notification" in window) {
+                      void Notification.requestPermission();
+                    }
+                  }}
+                >
+                  Enable notifications
+                </button>
+              </div>
+              <div className="task-filter">
+                {(["upcoming", "due", "delivered"] as const).map((filter) => (
+                  <button
+                    className={reminderFilter === filter ? "is-active" : ""}
+                    key={filter}
+                    onClick={() => setReminderFilter(filter)}
+                    type="button"
+                  >
+                    {filter}
+                  </button>
+                ))}
+              </div>
+              <div className="task-items">
+                {reminders.map((reminder) => (
+                  <article className="task-item" key={reminder.id}>
+                    <div>
+                      <strong>{reminder.title}</strong>
+                      <span>{reminder.status} · {formatUtcForZone(reminder.due_at, irruTimezone)}</span>
+                    </div>
+                    {reminder.status === "pending" && (
+                      <div className="task-actions">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const title = window.prompt("Edit reminder title", reminder.title);
+                            if (title === null) return;
+                            const localDue = window.prompt(
+                              "Edit deadline (YYYY-MM-DDTHH:mm)",
+                              formatUtcForZone(reminder.due_at, irruTimezone),
+                            );
+                            if (localDue === null) return;
+                            try {
+                              await updateReminder(reminder.id, {
+                                title: title.trim(),
+                                due_at: localDue
+                                  ? zonedDateTimeToUtc(localDue, irruTimezone)
+                                  : null,
+                              });
+                              await refreshReminders();
+                            } catch (requestError) {
+                              setError(getErrorMessage(requestError));
+                            }
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await cancelReminder(reminder.id);
+                              await refreshReminders();
+                            } catch (requestError) {
+                              setError(getErrorMessage(requestError));
+                            }
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                ))}
+                {reminders.length === 0 && (
+                  <p className="task-empty">No reminders match this view.</p>
+                )}
+              </div>
+            </section>
+          )}
           {showTasks && (
             <section className="task-panel" aria-label="Tasks">
               <div className="task-panel-heading">
