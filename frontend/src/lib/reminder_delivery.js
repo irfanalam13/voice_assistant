@@ -142,3 +142,40 @@ export async function runReminderDeliveryFlow({
     return { status: "finalization-error", error };
   }
 }
+
+export async function runReminderPollingCycle({
+  due,
+  notificationApi,
+  withLock,
+  claim,
+  finalize,
+  release,
+}) {
+  const results = [];
+  for (const reminder of due) {
+    await withLock(`reminder-${reminder.id}`, async () => {
+      if (
+        notificationPermissionStatus(notificationApi) !== "granted"
+      ) {
+        results.push({ reminderId: reminder.id, status: "permission-not-granted" });
+        return;
+      }
+      let claimResult;
+      try {
+        claimResult = await claim(reminder.id);
+      } catch (error) {
+        results.push({ reminderId: reminder.id, status: "claim-error", error });
+        return;
+      }
+      const result = await runReminderDeliveryFlow({
+        notificationApi,
+        reminder: claimResult.reminder ?? reminder,
+        claim: claimResult,
+        finalize,
+        release,
+      });
+      results.push({ reminderId: reminder.id, ...result });
+    });
+  }
+  return results;
+}

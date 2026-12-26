@@ -241,3 +241,54 @@ def test_concurrent_lease_claims(reminder_db):
 
     assert sum(1 for result in results if result["claimed"]) == 1
     assert sum(1 for result in results if not result["claimed"]) == 1
+
+
+def test_old_owner_cannot_release_newer_claim(reminder_db):
+    reminder = reminders.create_reminder(
+        "Older release",
+        due_at="2020-01-01T10:00:00+00:00",
+    )
+    older = reminders.claim_reminder_delivery(reminder["id"], now=NOW)
+    newer = reminders.claim_reminder_delivery(
+        reminder["id"],
+        now=NOW + __import__("datetime").timedelta(seconds=121),
+    )
+    assert newer["claimed"] is True
+    released = reminders.release_reminder_delivery(
+        reminder["id"], older["claim_token"]
+    )
+    assert released["success"] is False
+    assert reminders.get_reminder(reminder["id"])["delivery_claim_token"] == newer["claim_token"]
+
+
+def test_delivered_and_cancelled_records_survive_migration(reminder_db):
+    delivered = reminders.create_reminder(
+        "Delivered legacy",
+        due_at="2020-01-01T10:00:00+00:00",
+    )
+    cancelled = reminders.create_reminder(
+        "Cancelled legacy",
+        due_at="2020-01-01T10:00:00+00:00",
+    )
+    reminders.cancel_reminder(cancelled["id"])
+    claim = reminders.claim_reminder_delivery(delivered["id"], now=NOW)
+    reminders.finalize_reminder_delivery(
+        delivered["id"], claim["claim_token"], now=NOW
+    )
+    reminders.initialize_reminders()
+    assert reminders.get_reminder(delivered["id"])["status"] == "delivered"
+    assert reminders.get_reminder(cancelled["id"])["status"] == "cancelled"
+
+
+def test_expired_lease_cannot_be_finalized_by_older_owner(reminder_db):
+    reminder = reminders.create_reminder(
+        "Expired finalize",
+        due_at="2020-01-01T10:00:00+00:00",
+    )
+    claim = reminders.claim_reminder_delivery(reminder["id"], now=NOW)
+    expired = NOW + __import__("datetime").timedelta(seconds=121)
+    result = reminders.finalize_reminder_delivery(
+        reminder["id"], claim["claim_token"], now=expired
+    )
+    assert result["success"] is False
+    assert result["reason"] == "lease_expired"

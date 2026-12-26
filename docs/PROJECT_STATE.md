@@ -87,9 +87,17 @@ acknowledged the notification.
 ### Optional service-worker delivery
 
 IRRU registers a best-effort reminder service worker and stores the configured
-API base locally in the worker cache. When supported by the browser, it uses
-Periodic Background Sync (plus Background Sync) to poll reminders while the
-Next.js page is closed, if the browser/OS and browser process remain available.
+API base locally in the worker cache.
+
+- **Page-open polling:** the Next.js page polls every 30 seconds while open.
+- **Optional service-worker execution:** a worker can poll while the page is
+  closed if the browser process remains eligible and running.
+- **Periodic Background Sync:** feature-detected and optional; browsers may
+  deny registration or scheduling, and intervals are not guaranteed.
+- **Ordinary Background Sync:** registered with feature detection when
+  `registration.sync` is available. Support and scheduling are browser and OS
+  dependent and not guaranteed.
+
 The worker uses the same SQLite lease/claim/finalize/release API as the page.
 
 This removes the page-open-only limitation for browsers that keep a service

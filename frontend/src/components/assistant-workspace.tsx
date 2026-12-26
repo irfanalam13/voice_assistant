@@ -41,7 +41,7 @@ import {
 import { formatUtcForZone, zonedDateTimeToUtc } from "@/lib/timezone";
 import {
   notificationPermissionStatus,
-  notifyWithApi,
+  runReminderPollingCycle,
   withReminderLock,
 } from "@/lib/reminder_delivery";
 
@@ -385,6 +385,17 @@ export default function AssistantWorkspace() {
             minInterval: 15 * 60 * 1000,
           }).catch(() => undefined);
         }
+
+        const syncManager = (
+          registration as ServiceWorkerRegistration & {
+            sync?: {
+              register(tag: string): Promise<void>;
+            };
+          }
+        ).sync;
+        if (syncManager) {
+          await syncManager.register("irru-reminder-poll").catch(() => undefined);
+        }
       } catch {
         // Service-worker delivery is an optional enhancement.
       }
@@ -481,31 +492,20 @@ export default function AssistantWorkspace() {
       }
       try {
         const due = await listDueReminders();
-        for (const reminder of due) {
-          await withReminderLock(window, `reminder-${reminder.id}`, async () => {
-            if (!notificationApi) return;
-            const claim = await claimReminderDelivery(reminder.id);
-            if (!claim.claimed || !claim.claim_token) return;
-            try {
-              notifyWithApi(
-                {
-                  permission: notificationApi.permission,
-                  Notification: notificationApi,
-                },
-                claim.reminder.title,
-                { body: claim.reminder.description || "IRRU reminder" },
-              );
-            } catch {
-              await releaseReminderDelivery(reminder.id, claim.claim_token);
-              return;
-            }
-            try {
-              await finalizeReminderDelivery(reminder.id, claim.claim_token);
-            } catch {
-              // Lease will expire; do not falsely report finalization.
-            }
-          });
-        }
+        await runReminderPollingCycle({
+          due,
+          notificationApi: notificationApi
+            ? {
+                permission: notificationApi.permission,
+                Notification: notificationApi,
+              }
+            : undefined,
+          withLock: (key, callback) =>
+            withReminderLock(window, key, callback),
+          claim: claimReminderDelivery,
+          finalize: finalizeReminderDelivery,
+          release: releaseReminderDelivery,
+        });
         await refreshReminders();
       } catch (requestError) {
         setError(getErrorMessage(requestError));

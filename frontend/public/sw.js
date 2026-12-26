@@ -82,11 +82,17 @@ async function pollReminders() {
     }
 
     try {
-      await fetch(`${apiBase}/api/v1/reminders/${reminder.id}/finalize`, {
+      const finalizeResponse = await fetch(`${apiBase}/api/v1/reminders/${reminder.id}/finalize`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ claim_token: claim.claim_token }),
       });
+      if (finalizeResponse.ok) {
+        const finalizeResult = await finalizeResponse.json();
+        if (!finalizeResult.success) {
+          // Notification was constructed; do not release after construction.
+        }
+      }
     } catch {
       // The backend lease expires naturally.
     }

@@ -5,6 +5,7 @@ import {
   notifyWithApi,
   withReminderLock,
   runReminderDeliveryFlow,
+  runReminderPollingCycle,
 } from '../src/lib/reminder_delivery.js';
 
 test('notification permission states', () => {
@@ -119,4 +120,57 @@ test('finalization failure is not success and unacquired reminder does not notif
     release: async () => ({ success: true }),
   });
   assert.equal(failed.status, 'finalization-failed');
+});
+
+test('production polling cycle does not report unsuccessful finalization', async () => {
+  const results = await runReminderPollingCycle({
+    due: [{ id: 1, title: 'One', description: '' }],
+    notificationApi: { permission: 'granted', Notification: function () {} },
+    withLock: async (_key, callback) => callback(),
+    claim: async () => ({
+      claimed: true,
+      claim_token: 'owned-token',
+      reminder: { id: 1, title: 'One', description: '' },
+    }),
+    finalize: async () => ({ success: false, reason: 'lease_expired' }),
+    release: async () => ({ success: true }),
+  });
+  assert.equal(results[0].status, 'finalization-failed');
+});
+
+test('production polling cycle finalization network error does not release', async () => {
+  let released = false;
+  const results = await runReminderPollingCycle({
+    due: [{ id: 2, title: 'Two', description: '' }],
+    notificationApi: { permission: 'granted', Notification: function () {} },
+    withLock: async (_key, callback) => callback(),
+    claim: async () => ({
+      claimed: true,
+      claim_token: 'owned-token',
+      reminder: { id: 2, title: 'Two', description: '' },
+    }),
+    finalize: async () => { throw new Error('offline'); },
+    release: async () => { released = true; },
+  });
+  assert.equal(results[0].status, 'finalization-error');
+  assert.equal(released, false);
+});
+
+test('production polling cycle does not notify without successful claim', async () => {
+  let notified = false;
+  const NotificationConstructor = function () { notified = true; };
+  const results = await runReminderPollingCycle({
+    due: [{ id: 3, title: 'Three', description: '' }],
+    notificationApi: { permission: 'granted', Notification: NotificationConstructor },
+    withLock: async (_key, callback) => callback(),
+    claim: async () => ({
+      claimed: false,
+      claim_token: null,
+      reminder: { id: 3, title: 'Three', description: '' },
+    }),
+    finalize: async () => ({ success: true }),
+    release: async () => ({ success: true }),
+  });
+  assert.equal(results[0].status, 'not-acquired');
+  assert.equal(notified, false);
 });

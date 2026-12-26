@@ -25,3 +25,20 @@ export function runReminderDeliveryFlow(options: {
   finalize: (id: number, token: string) => Promise<unknown>;
   release: (id: number, token: string) => Promise<unknown>;
 }): Promise<{ status: string; [key: string]: unknown }>;
+
+export function runReminderPollingCycle(options: {
+  due: Array<{ id: number; title: string; description?: string }>;
+  notificationApi:
+    | {
+        permission: NotificationPermission;
+        Notification: typeof Notification;
+      }
+    | undefined;
+  withLock: (
+    key: string,
+    callback: () => Promise<unknown>,
+  ) => Promise<unknown>;
+  claim: (id: number) => Promise<unknown>;
+  finalize: (id: number, token: string) => Promise<unknown>;
+  release: (id: number, token: string) => Promise<unknown>;
+}): Promise<Array<{ reminderId: number; status: string }>>;
