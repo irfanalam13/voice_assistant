@@ -1,5 +1,9 @@
 # Voice performance
 
+Smart capture timing and configuration are documented in
+[SMART_AUDIO_CAPTURE.md](SMART_AUDIO_CAPTURE.md). Capture remains separate from
+Whisper transcription and does not change Whisper Medium/int8/beam-5 defaults.
+
 ## Timing report
 
 Each voice turn prints one `[performance]` summary containing stage durations,

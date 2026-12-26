@@ -1,7 +1,12 @@
 
 from pathlib import Path
 
-from app.audio.recorder import record_audio
+from app.audio.recorder import (
+    AUDIO_SETTINGS,
+    NoSpeechError,
+    record_audio,
+    record_until_silence,
+)
 from app.audio.speech_to_text import transcribe_audio
 from app.audio.text_to_speech import speak
 
@@ -37,10 +42,22 @@ def _process_voice_turn(duration: int) -> str:
         try:
             with measure_stage("interaction_total"):
                 with measure_stage("recording_inclusive"):
-                    audio_path = record_audio(
-                        "/tmp/jarvis-live-input.wav",
-                        duration=duration,
-                    )
+                    if AUDIO_SETTINGS.vad_enabled:
+                        try:
+                            audio_path = record_until_silence(
+                                "/tmp/jarvis-live-input.wav"
+                            )
+                        except NoSpeechError as error:
+                            print(f"Warning: {error}")
+                            print("\nJARVIS:")
+                            print(NO_SPEECH_RESPONSE)
+                            _speak_response(NO_SPEECH_RESPONSE)
+                            return NO_SPEECH_RESPONSE
+                    else:
+                        audio_path = record_audio(
+                            "/tmp/jarvis-live-input.wav",
+                            duration=duration,
+                        )
 
                 with measure_stage("processing_after_recording_inclusive"):
                     response = _process_recorded_audio(audio_path)

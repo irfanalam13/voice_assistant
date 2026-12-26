@@ -1,5 +1,6 @@
 from app import assistant
 from app.memory import DEFAULT_CONVERSATION_ID
+from types import SimpleNamespace
 
 
 def _stub_voice_pipeline(
@@ -15,6 +16,11 @@ def _stub_voice_pipeline(
     speech_errors = list(speech_errors or [])
 
     monkeypatch.setattr(assistant, "initialize_memory", lambda: None)
+    monkeypatch.setattr(
+        assistant,
+        "AUDIO_SETTINGS",
+        SimpleNamespace(vad_enabled=False),
+    )
 
     def record_audio(*args, **kwargs):
         if recording_errors:
@@ -68,6 +74,11 @@ def test_voice_assistant_keeps_default_conversation_call_pattern(monkeypatch):
     routed = {}
 
     monkeypatch.setattr(assistant, "initialize_memory", lambda: None)
+    monkeypatch.setattr(
+        assistant,
+        "AUDIO_SETTINGS",
+        SimpleNamespace(vad_enabled=False),
+    )
     monkeypatch.setattr(assistant, "record_audio", lambda *args, **kwargs: "audio.wav")
     monkeypatch.setattr(assistant, "transcribe_audio", lambda _: "Hello Jarvis")
     monkeypatch.setattr(assistant, "get_recent_messages", lambda limit: [])
