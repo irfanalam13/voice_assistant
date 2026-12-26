@@ -373,6 +373,46 @@ def test_terminal_default_deletion_is_protected(monkeypatch):
     assert deleted == []
 
 
+def test_wake_enabled_loop_returns_to_listener(monkeypatch):
+    detections = iter([True, True, False])
+
+    class FakeDetector:
+        def __init__(self, settings):
+            pass
+
+        def load(self):
+            pass
+
+        def listen(self):
+            return next(detections)
+
+    monkeypatch.setattr(
+        assistant,
+        "WAKE_WORD_SETTINGS",
+        SimpleNamespace(enabled=True),
+    )
+    monkeypatch.setattr(assistant, "WakeWordDetector", FakeDetector)
+    monkeypatch.setattr(assistant, "_initialize_voice_memory", lambda: None)
+    monkeypatch.setattr(
+        assistant,
+        "get_conversation",
+        lambda conversation_id: {
+            "id": conversation_id,
+            "title": "Default",
+        },
+    )
+    processed = []
+    monkeypatch.setattr(
+        assistant,
+        "_process_voice_turn",
+        lambda duration, conversation_id: processed.append(conversation_id),
+    )
+
+    assistant.run_voice_assistant_loop()
+
+    assert processed == [DEFAULT_CONVERSATION_ID, DEFAULT_CONVERSATION_ID]
+
+
 def test_recorded_audio_pipeline_uses_active_conversation(monkeypatch):
     history_calls = []
     save_calls = []

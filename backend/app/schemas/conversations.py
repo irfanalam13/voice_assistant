@@ -57,7 +57,10 @@ class ConversationMessageRequest(BaseModel):
 
 
 class ConversationVoiceRequest(BaseModel):
-    audio_base64: str = Field(min_length=1)
+    audio_base64: str = Field(
+        min_length=12,
+        max_length=7_000_000,
+    )
 
 
 class ConversationResponse(BaseModel):

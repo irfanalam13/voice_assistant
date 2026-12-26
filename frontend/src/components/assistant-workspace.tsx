@@ -558,7 +558,7 @@ export default function AssistantWorkspace() {
             <span />
           </div>
           <div>
-            <p className="brand-name">JARVIS</p>
+            <p className="brand-name">IRRU</p>
             <p className="brand-caption">PERSONAL ASSISTANT</p>
           </div>
           <button
@@ -781,7 +781,7 @@ export default function AssistantWorkspace() {
                   )}
                   <div className="message-content">
                     <div className="message-meta">
-                      <span>{message.role === "user" ? "You" : "Jarvis"}</span>
+                      <span>{message.role === "user" ? "You" : "IRRU"}</span>
                       <time dateTime={message.created_at}>
                         {formatTime(message.created_at)}
                       </time>
@@ -797,7 +797,7 @@ export default function AssistantWorkspace() {
                   </div>
                   <div className="message-content">
                     <div className="message-meta">
-                      <span>Jarvis</span>
+                      <span>IRRU</span>
                       <span className="thinking-label">THINKING</span>
                     </div>
                     <div className="message-bubble thinking-bubble">
@@ -818,7 +818,7 @@ export default function AssistantWorkspace() {
         <footer className="composer-area">
           <form className="composer" onSubmit={(event) => void handleSubmit(event)}>
             <textarea
-              aria-label="Message Jarvis"
+              aria-label="Message IRRU"
               disabled={
                 activeConversationId === null ||
                 connectionState !== "online" ||

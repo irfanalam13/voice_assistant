@@ -1,5 +1,9 @@
 # Voice performance
 
+IRRU voice-performance checks and smart capture documentation do not imply
+wake-word detection. The project phrase is `irru`, but wake-word recognition
+is a separate feature not implemented in this phase.
+
 Smart capture timing and configuration are documented in
 [SMART_AUDIO_CAPTURE.md](SMART_AUDIO_CAPTURE.md). Capture remains separate from
 Whisper transcription and does not change Whisper Medium/int8/beam-5 defaults.
@@ -189,7 +193,7 @@ PY
 ```bash
 uv run python - <<'PY'
 from app.audio.text_to_speech import speak
-speak('Jarvis real speaker test.')
+speak('IRRU real speaker test.')
 PY
 ```
 

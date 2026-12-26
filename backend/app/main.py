@@ -39,10 +39,13 @@ from backend.app.schemas.conversations import (
 )
 from backend.app.services.chat import process_chat_message
 
+MAX_VOICE_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_VOICE_DURATION_SECONDS = 30.0
+
 
 app = FastAPI(
-    title="Personal AI Assistant API",
-    description="Local-first API for the personal AI assistant.",
+    title="IRRU API",
+    description="Local-first API for IRRU, the personal AI assistant.",
     version="0.1.0",
 )
 
@@ -143,19 +146,49 @@ def voice_chat(
             status_code=422,
             detail="Voice audio cannot be empty.",
         )
+    if len(audio_bytes) > MAX_VOICE_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Voice audio is too large.",
+        )
+    if not (
+        len(audio_bytes) >= 12
+        and audio_bytes[:4] == b"RIFF"
+        and audio_bytes[8:12] == b"WAVE"
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Voice upload must be a WAV file.",
+        )
 
     temporary_path: FilePath | None = None
     try:
+        audio_info = sf.info(io.BytesIO(audio_bytes))
+        if audio_info.format != "WAV":
+            raise HTTPException(
+                status_code=422,
+                detail="Voice upload must be a WAV file.",
+            )
+        if audio_info.channels != 1:
+            raise HTTPException(
+                status_code=422,
+                detail="Voice audio must be mono.",
+            )
+        if audio_info.samplerate != 16000:
+            raise HTTPException(
+                status_code=422,
+                detail="Voice audio must use a 16 kHz sample rate.",
+            )
+        if audio_info.duration > MAX_VOICE_DURATION_SECONDS:
+            raise HTTPException(
+                status_code=413,
+                detail="Voice audio duration exceeds 30 seconds.",
+            )
         audio, sample_rate = sf.read(
             io.BytesIO(audio_bytes),
             dtype="float32",
             always_2d=False,
         )
-        if sample_rate != 16000:
-            raise HTTPException(
-                status_code=422,
-                detail="Voice audio must use a 16 kHz sample rate.",
-            )
         if getattr(audio, "size", 0) == 0:
             raise HTTPException(
                 status_code=422,

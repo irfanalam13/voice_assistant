@@ -1,4 +1,4 @@
-# Jarvis Assistant Frontend
+# IRRU Assistant Frontend
 
 The frontend is a Next.js App Router application using TypeScript and Tailwind
 CSS. It talks directly to the local FastAPI service through a typed API client;
@@ -74,6 +74,10 @@ reply, and returns both message IDs. The UI reloads the persisted messages
 after a successful response. Requests are scoped to the selected conversation;
 stale message loads are ignored after switching sessions.
 
-The backend currently exposes no browser voice endpoint. The existing voice
-assistant remains available through the Python `voice_main.py` entry point and
-continues using the default conversation.
+The frontend includes browser microphone capture and sends 16 kHz WAV audio to
+the conversation voice endpoint. The existing Python `voice_main.py` terminal
+assistant remains available and continues using its active conversation.
+
+Wake-word detection is not implemented. "irru" is the intended project wake
+phrase for a future feature; selecting/starting voice capture is currently
+explicit and does not listen always-on.

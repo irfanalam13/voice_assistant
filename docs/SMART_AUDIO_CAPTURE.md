@@ -1,6 +1,6 @@
 # Smart audio capture
 
-Jarvis uses 16 kHz mono PCM streaming with `webrtcvad-wheels`, a CPU-only
+IRRU uses 16 kHz mono PCM streaming with `webrtcvad-wheels`, a CPU-only
 WebRTC VAD implementation. It is frame based, lightweight, and does not require
 PyTorch or cloud speech recognition.
 
@@ -91,6 +91,6 @@ Real capture can be smoke-tested without Whisper or Ollama:
 ```bash
 uv run python - <<'PY'
 from app.audio.recorder import record_until_silence
-record_until_silence('/tmp/jarvis-smart-capture.wav')
+record_until_silence('/tmp/irru-smart-capture.wav')
 PY
 ```

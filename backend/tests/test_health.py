@@ -14,3 +14,8 @@ def test_health_endpoint_returns_success():
         "status": "ok",
         "service": "personal-ai-assistance-api",
     }
+
+
+def test_api_identity_is_irru():
+    assert app.title == "IRRU API"
+    assert "IRRU" in app.description

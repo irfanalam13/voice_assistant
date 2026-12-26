@@ -54,7 +54,7 @@ def test_process_chat_message_uses_existing_assistant_pipeline(monkeypatch):
     monkeypatch.setattr(chat_service, "route_request", fake_route_request)
 
     result = chat_service.process_chat_message(
-        "  Hello Jarvis  ",
+        "  Hello IRRU  ",
         conversation_id=17,
     )
 
@@ -68,8 +68,8 @@ def test_process_chat_message_uses_existing_assistant_pipeline(monkeypatch):
 
     assert calls[0] == "initialize"
     assert calls[1] == ("history", 10, 17)
-    assert ("save", "user", "Hello Jarvis", 17) in calls
-    assert ("route", "Hello Jarvis", 11, 17) in calls
+    assert     ("save", "user", "Hello IRRU", 17) in calls
+    assert     ("route", "Hello IRRU", 11, 17) in calls
     assert ("save", "assistant", "Hello! How can I help?", 17) in calls
 
 

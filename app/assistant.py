@@ -7,6 +7,11 @@ from app.audio.recorder import (
     record_audio,
     record_until_silence,
 )
+from app.audio.wake_word import (
+    WakeWordDetector,
+    WakeWordError,
+    WakeWordSettings,
+)
 from app.audio.speech_to_text import transcribe_audio
 from app.audio.text_to_speech import speak
 
@@ -30,6 +35,7 @@ from app.response_router import route_request
 
 
 NO_SPEECH_RESPONSE = "I couldn't hear you clearly. Please try again."
+WAKE_WORD_SETTINGS = WakeWordSettings.from_environment()
 
 
 def _parse_positive_id(value: str) -> int:
@@ -187,7 +193,7 @@ def _process_voice_turn(
                             )
                         except NoSpeechError as error:
                             print(f"Warning: {error}")
-                            print("\nJARVIS:")
+                            print("\nIRRU:")
                             print(NO_SPEECH_RESPONSE)
                             _speak_response(NO_SPEECH_RESPONSE)
                             return NO_SPEECH_RESPONSE
@@ -224,7 +230,7 @@ def _process_recorded_audio(
     print(recognized_text)
 
     if not recognized_text or not recognized_text.strip():
-        print("\nJARVIS:")
+        print("\nIRRU:")
         print(NO_SPEECH_RESPONSE)
         _speak_response(NO_SPEECH_RESPONSE)
         return NO_SPEECH_RESPONSE
@@ -304,7 +310,7 @@ def _process_recorded_audio(
     else:
         print(f"Unexpected routing status: {status}")
 
-    print("\nJARVIS:")
+    print("\nIRRU:")
     print(response)
 
     with measure_stage("assistant_message_save_inclusive"):
@@ -320,7 +326,7 @@ def _process_recorded_audio(
         )
     print(f"\nTotal messages stored: {total_messages}")
 
-    print("\n[6/7] Jarvis is speaking...")
+    print("\n[6/7] IRRU is speaking...")
 
     _speak_response(response)
 
@@ -344,7 +350,7 @@ def run_voice_assistant(
     conversation_id: int = DEFAULT_CONVERSATION_ID,
 ) -> str:
     """Run one voice interaction, preserving the existing single-turn API."""
-    print("\n========== JARVIS VOICE ASSISTANT ==========")
+    print("\n========== IRRU VOICE ASSISTANT ==========")
     _initialize_voice_memory()
     return _process_voice_turn(duration, conversation_id=conversation_id)
 
@@ -354,7 +360,7 @@ def run_voice_assistant_loop(
     conversation_id: int = DEFAULT_CONVERSATION_ID,
 ) -> None:
     """Run voice turns until the user enters ``q`` or ``quit``."""
-    print("\n========== JARVIS VOICE ASSISTANT ==========")
+    print("\n========== IRRU VOICE ASSISTANT ==========")
     _initialize_voice_memory()
     active_conversation_id = conversation_id
     conversation = get_conversation(active_conversation_id)
@@ -365,10 +371,44 @@ def run_voice_assistant_loop(
         )
         active_conversation_id = DEFAULT_CONVERSATION_ID
 
+    if WAKE_WORD_SETTINGS.enabled:
+        detector = WakeWordDetector(WAKE_WORD_SETTINGS)
+        try:
+            detector.load()
+            print("IRRU is listening for 'irru'...")
+            while True:
+                try:
+                    detected = detector.listen()
+                except (OSError, RuntimeError) as error:
+                    print(
+                        "Wake-word microphone error; "
+                        f"returning to manual voice mode: {error}"
+                    )
+                    break
+                if not detected:
+                    return
+                print("IRRU wake phrase detected. Listening for your command...")
+                try:
+                    _process_voice_turn(
+                        duration,
+                        conversation_id=active_conversation_id,
+                    )
+                except Exception as error:
+                    print(
+                        "Command turn failed and IRRU is returning to "
+                        f"wake-word listening: {error}"
+                    )
+                print("IRRU is listening for 'irru'...")
+        except (WakeWordError, ValueError) as error:
+            print(
+                f"Wake-word unavailable: {error}. "
+                "Use the manual keyboard voice workflow."
+            )
+
     while True:
         command = input("\nPress Enter to record, or type q to quit: ")
         if command.strip().lower() in {"q", "quit"}:
-            print("\nJarvis stopped.")
+            print("\nIRRU stopped.")
             return
         if command.strip().startswith(":"):
             _, active_conversation_id = _process_terminal_command(

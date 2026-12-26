@@ -100,7 +100,7 @@ Output:
 }
 
 Input:
-"My favorite project is Jarvis, Jr."
+"My favorite project is IRRU."
 
 Output:
 {
@@ -108,7 +108,7 @@ Output:
     {
       "category": "projects",
       "fact_key": "favorite_project",
-      "fact_value": "Jarvis, Jr."
+      "fact_value": "IRRU."
     }
   ]
 }

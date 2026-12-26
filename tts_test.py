@@ -3,10 +3,10 @@ from app.audio.text_to_speech import speak
 
 
 def main():
-    print("========== JARVIS TEXT TO SPEECH ==========")
+    print("========== IRRU TEXT TO SPEECH ==========")
 
     text = (
-        "Hello! I am Jarvis, your personal AI assistant. "
+        "Hello! I am IRRU, your personal AI assistant. "
         "My voice system is now working."
     )
 

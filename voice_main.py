@@ -11,10 +11,10 @@ def main() -> None:
         run_voice_assistant_loop(duration=5)
 
     except KeyboardInterrupt:
-        print("\nJarvis stopped.")
+        print("\nIRRU stopped.")
 
     except Exception as error:
-        print(f"\nJarvis encountered an error: {error}")
+        print(f"\nIRRU encountered an error: {error}")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 ## 1. Project mission
 
-Build a production-ready, local-first personal AI assistant (Jarvis).
+Build a production-ready, local-first personal AI assistant (IRRU).
 
 The existing assistant already has a working Python core:
 - FastAPI backend

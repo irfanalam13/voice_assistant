@@ -62,7 +62,7 @@ def speak(text: str) -> Path:
         audio, sample_rate = sf.read(audio_buffer, dtype="float32")
 
     # Play audio through laptop speakers
-    print("Jarvis is speaking now...")
+    print("IRRU is speaking now...")
 
     with measure_stage("audio_playback"):
         sd.play(audio, sample_rate)

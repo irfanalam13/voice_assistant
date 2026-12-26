@@ -4,7 +4,8 @@ Last updated: 2026-12-25
 
 ## Project goal
 
-Build a personal, Jarvis-style AI assistant from scratch to production readiness.
+Build IRRU, a local-first personal AI assistant, from production-ready
+components with persistent memory and voice interaction.
 
 The assistant should support voice interaction, local LLM responses, persistent personal memory, tool execution, and eventually more advanced agentic workflows.
 
