@@ -1,1 +1,271 @@
-import re\n\nfrom app.tools.task_intents import detect_task_intent\nfrom app.tools.reminder_intents import detect_reminder_intent\nfrom app.tools.application_launcher import APPLICATIONS\n\nDATETIME_PATTERNS = [\n    r"\bwhat time is it\b",\n    r"\bwhat is the time\b",\n    r"\bcurrent time\b",\n    r"\bwhat(?:'s| is) today's date\b",\n    r"\bwhat is the date\b",\n    r"\bcurrent date\b",\n    r"\bwhat day is it\b",\n    r"\btoday's date\b",\n    r"\bcurrent date and time\b",\n    r"\bdate and time now\b",\n]\n\nCALCULATION_PREFIXES = [\n    r"calculate\s+",\n    r"compute\s+",\n    r"what is\s+",\n    r"what's\s+",\n    r"conclude\s+to\s+",\n]\n\nOPERATOR_WORDS = {\n    r"\bmultiplied by\b": "*",\n    r"\bmultiply by\b": "*",\n    r"\btimes\b": "*",\n    r"\bdivided by\b": "/",\n    r"\bplus\b": "+",\n    r"\bminus\b": "-",\n    r"\bmodulo\b": "%",\n}\n\n\ndef _extract_calculation(message: str) -> str | None:\n    """Extract a simple arithmetic expression from natural language."""\n\n    normalized = message.lower().strip().rstrip("?.!")\n\n    # 1. Remove the natural-language calculation prefix.\n    for prefix in CALCULATION_PREFIXES:\n        normalized = re.sub(\n            rf"^{prefix}",\n            "",\n            normalized,\n            count=1,\n        )\n\n    # 2. Convert mathematical words into operators.\n    for word_pattern, operator in OPERATOR_WORDS.items():\n        normalized = re.sub(word_pattern, operator, normalized)\n\n    # Handle multiplication written as x between numbers.\n    normalized = re.sub(\n        r"(?<=\d)\s*x\s*(?=\d)",\n        " * ",\n        normalized,\n    )\n\n    # 3. Handle Whisper transcribing "multiplied by" as simply "by".\n    normalized = re.sub(\n        r"(?<=\d)\s+by\s+(?=\d)",\n        " * ",\n        normalized,\n    )\n\n    # 4. Remove commas Whisper may insert before mathematical operators.\n    normalized = re.sub(\n        r"(?<=\d),\s*(?=[+\-*/%])",\n        " ",\n        normalized,\n    )\n\n    # 5. Accept only numeric expressions and mathematical operators.\n    if not re.fullmatch(r"[0-9\s().+\-*/%]+", normalized):\n        return None\n\n    # 6. Require at least one mathematical operator.\n    if not re.search(r"[+\-*/%]", normalized):\n        return None\n\n    return normalized.strip()\n\ndef detect_incomplete_calculation(message: str) -> str | None:\n    """Detect explicit calculation requests missing their final operand."""\n\n    if not isinstance(message, str) or not message.strip():\n        return None\n\n    normalized = message.lower().strip().rstrip("?.!")\n\n    # Only inspect explicit calculation requests.\n    calculation_prefix = re.match(\n        r"^(?:calculate|compute|conclude\s+to)\s+(.+)$",\n        normalized,\n    )\n\n    if not calculation_prefix:\n        return None\n\n    expression = calculation_prefix.group(1).strip()\n\n    # Preserve helpful responses for simple natural-language operators.\n    first_number_match = re.match(\n        r"^(\d+(?:\.\d+)?)\s*,?\s*(.*)$",\n        expression,\n    )\n\n    if not first_number_match:\n        return None\n\n    first_number = first_number_match.group(1)\n    remainder = first_number_match.group(2).strip()\n\n    incomplete_word_operators = {\n        r"(?:multiplied by|multiply by|times)":\n            f"What number should I multiply {first_number} by?",\n        r"divided by":\n            f"What number should I divide {first_number} by?",\n        r"plus":\n            f"What number should I add to {first_number}?",\n        r"minus":\n            f"What number should I subtract from {first_number}?",\n        r"modulo":\n            f"What number should I calculate the remainder with for {first_number}?",\n    }\n\n    for pattern, question in incomplete_word_operators.items():\n        if re.fullmatch(rf"(?:{pattern})\s*", remainder):\n            return f"Your calculation is incomplete. {question}"\n\n    # Detect trailing symbolic operators in simple and compound expressions.\n    # Longer operators must be checked before their shorter counterparts.\n    operator_match = re.search(\n        r"(\*\*|//|[+\-*/%])\s*$",\n        expression,\n    )\n\n    if not operator_match:\n        return None\n\n    operator = operator_match.group(1)\n    preceding_expression = expression[:operator_match.start()].strip()\n\n    # Ensure the expression before the operator contains a numeric operand\n    # and only characters supported by our calculator.\n    if not re.fullmatch(r"[0-9\s().+\-*/%]+", preceding_expression):\n        return None\n\n\n    if not re.search(r"\d", preceding_expression):\n        return None\n\n    # Preserve the original friendly responses for simple expressions.\n    if re.fullmatch(r"\d+(?:\.\d+)?", preceding_expression):\n        simple_operator_questions = {\n            "*": f"What number should I multiply {first_number} by?",\n            "+": f"What number should I add to {first_number}?",\n            "-": f"What number should I subtract from {first_number}?",\n            "/": f"What number should I divide {first_number} by?",\n            "%": (\n                "What number should I calculate the remainder with "\n                f"for {first_number}?"\n            ),\n        }\n\n        question = simple_operator_questions.get(operator)\n\n        if question:\n            return f"Your calculation is incomplete. {question}"\n\n    # Compound expressions use a generic clarification.\n    return (\n        "Your calculation is incomplete. "\n        f"What number should come after the '{operator}' operator?"\n    )\n\ndef detect_application_intent(message: str) -> dict | None:\n    """Detect explicit requests to launch desktop applications."""\n\n    if not isinstance(message, str) or not message.strip():\n        return None\n\n    normalized = message.lower().strip()\n    aliases = sorted(APPLICATIONS, key=len, reverse=True)\n    application_pattern = "|".join(re.escape(alias) for alias in aliases)\n\n    pattern = (\n        r"\b(?:open|launch|start|run)\s+(?:the\s+)?"\n        rf"(?P<application>{application_pattern})\b"\n    )\n\n    match = re.search(pattern, normalized)\n\n    if match:\n        application = match.group("application")\n    else:\n        # Capture unknown application names too, so the allowlist\n        # can reject them instead of allowing the LLM to claim success.\n        unknown_pattern = (\n            r"\b(?:open|launch|start|run)\s+(?:the\s+)?"\n            r"(?P<application>[a-z0-9][a-z0-9 .+#_-]{0,40}?)"\n            r"(?=\s+(?:please|for me|now)\b|[?.!,]|$)"\n        )\n        unknown_match = re.search(unknown_pattern, normalized)\n\n        if not unknown_match:\n            return None\n\n        application = unknown_match.group("application").strip()\n\n    return {\n        "tool_name": "open_application",\n        "arguments": {"application": application},\n    }\n\ndef detect_tool_intent(message: str) -> dict | None:\n    """Detect whether a message requests an available tool."""\n\n    if not isinstance(message, str) or not message.strip():\n        return None\n\n    lower = message.lower()\n    if re.search(\n        r"\b(what should i focus on today|daily briefing|priorities today|"\n        r"overdue tasks|scheduled for tomorrow|summarize my progress today)\b",\n        lower,\n    ):\n        arguments = {}\n        if "scheduled for tomorrow" in lower:\n            arguments["date"] = "tomorrow"\n        elif "today" in lower or "daily briefing" in lower:\n            arguments["date"] = "today"\n        return {"tool_name": "daily_briefing", "arguments": arguments}\n    application_intent = detect_application_intent(message)\n\n    if application_intent is not None:\n        return application_intent\n\n    reminder_intent = detect_reminder_intent(message)\n    if reminder_intent is not None:\n        return reminder_intent\n\n    task_intent = detect_task_intent(message)\n    if task_intent is not None:\n        return task_intent\n\n    normalized = message.lower().strip()\n\n    # Date/time detection\n    for pattern in DATETIME_PATTERNS:\n        if re.search(pattern, normalized):\n            return {\n                "tool_name": "current_datetime",\n                "arguments": {},\n            }\n\n    # Calculator detection\n    expression = _extract_calculation(normalized)\n\n    if expression is not None:\n        return {\n            "tool_name": "calculator",\n            "arguments": {\n                "expression": expression,\n            },\n        }\n\n    return None\n
+import re
+
+from app.tools.task_intents import detect_task_intent
+from app.tools.reminder_intents import detect_reminder_intent
+from app.tools.application_launcher import APPLICATIONS
+
+DATETIME_PATTERNS = [
+    r"\bwhat time is it\b",
+    r"\bwhat is the time\b",
+    r"\bcurrent time\b",
+    r"\bwhat(?:'s| is) today's date\b",
+    r"\bwhat is the date\b",
+    r"\bcurrent date\b",
+    r"\bwhat day is it\b",
+    r"\btoday's date\b",
+    r"\bcurrent date and time\b",
+    r"\bdate and time now\b",
+]
+
+CALCULATION_PREFIXES = [
+    r"calculate\s+",
+    r"compute\s+",
+    r"what is\s+",
+    r"what's\s+",
+    r"conclude\s+to\s+",
+]
+
+OPERATOR_WORDS = {
+    r"\bmultiplied by\b": "*",
+    r"\bmultiply by\b": "*",
+    r"\btimes\b": "*",
+    r"\bdivided by\b": "/",
+    r"\bplus\b": "+",
+    r"\bminus\b": "-",
+    r"\bmodulo\b": "%",
+}
+
+
+def _extract_calculation(message: str) -> str | None:
+    """Extract a simple arithmetic expression from natural language."""
+
+    normalized = message.lower().strip().rstrip("?.!")
+
+    # 1. Remove the natural-language calculation prefix.
+    for prefix in CALCULATION_PREFIXES:
+        normalized = re.sub(
+            rf"^{prefix}",
+            "",
+            normalized,
+            count=1,
+        )
+
+    # 2. Convert mathematical words into operators.
+    for word_pattern, operator in OPERATOR_WORDS.items():
+        normalized = re.sub(word_pattern, operator, normalized)
+
+    # Handle multiplication written as x between numbers.
+    normalized = re.sub(
+        r"(?<=\d)\s*x\s*(?=\d)",
+        " * ",
+        normalized,
+    )
+
+    # 3. Handle Whisper transcribing "multiplied by" as simply "by".
+    normalized = re.sub(
+        r"(?<=\d)\s+by\s+(?=\d)",
+        " * ",
+        normalized,
+    )
+
+    # 4. Remove commas Whisper may insert before mathematical operators.
+    normalized = re.sub(
+        r"(?<=\d),\s*(?=[+\-*/%])",
+        " ",
+        normalized,
+    )
+
+    # 5. Accept only numeric expressions and mathematical operators.
+    if not re.fullmatch(r"[0-9\s().+\-*/%]+", normalized):
+        return None
+
+    # 6. Require at least one mathematical operator.
+    if not re.search(r"[+\-*/%]", normalized):
+        return None
+
+    return normalized.strip()
+
+def detect_incomplete_calculation(message: str) -> str | None:
+    """Detect explicit calculation requests missing their final operand."""
+
+    if not isinstance(message, str) or not message.strip():
+        return None
+
+    normalized = message.lower().strip().rstrip("?.!")
+
+    # Only inspect explicit calculation requests.
+    calculation_prefix = re.match(
+        r"^(?:calculate|compute|conclude\s+to)\s+(.+)$",
+        normalized,
+    )
+
+    if not calculation_prefix:
+        return None
+
+    expression = calculation_prefix.group(1).strip()
+
+    # Preserve helpful responses for simple natural-language operators.
+    first_number_match = re.match(
+        r"^(\d+(?:\.\d+)?)\s*,?\s*(.*)$",
+        expression,
+    )
+
+    if not first_number_match:
+        return None
+
+    first_number = first_number_match.group(1)
+    remainder = first_number_match.group(2).strip()
+
+    incomplete_word_operators = {
+        r"(?:multiplied by|multiply by|times)":
+            f"What number should I multiply {first_number} by?",
+        r"divided by":
+            f"What number should I divide {first_number} by?",
+        r"plus":
+            f"What number should I add to {first_number}?",
+        r"minus":
+            f"What number should I subtract from {first_number}?",
+        r"modulo":
+            f"What number should I calculate the remainder with for {first_number}?",
+    }
+
+    for pattern, question in incomplete_word_operators.items():
+        if re.fullmatch(rf"(?:{pattern})\s*", remainder):
+            return f"Your calculation is incomplete. {question}"
+
+    # Detect trailing symbolic operators in simple and compound expressions.
+    # Longer operators must be checked before their shorter counterparts.
+    operator_match = re.search(
+        r"(\*\*|//|[+\-*/%])\s*$",
+        expression,
+    )
+
+    if not operator_match:
+        return None
+
+    operator = operator_match.group(1)
+    preceding_expression = expression[:operator_match.start()].strip()
+
+    # Ensure the expression before the operator contains a numeric operand
+    # and only characters supported by our calculator.
+    if not re.fullmatch(r"[0-9\s().+\-*/%]+", preceding_expression):
+        return None
+
+
+    if not re.search(r"\d", preceding_expression):
+        return None
+
+    # Preserve the original friendly responses for simple expressions.
+    if re.fullmatch(r"\d+(?:\.\d+)?", preceding_expression):
+        simple_operator_questions = {
+            "*": f"What number should I multiply {first_number} by?",
+            "+": f"What number should I add to {first_number}?",
+            "-": f"What number should I subtract from {first_number}?",
+            "/": f"What number should I divide {first_number} by?",
+            "%": (
+                "What number should I calculate the remainder with "
+                f"for {first_number}?"
+            ),
+        }
+
+        question = simple_operator_questions.get(operator)
+
+        if question:
+            return f"Your calculation is incomplete. {question}"
+
+    # Compound expressions use a generic clarification.
+    return (
+        "Your calculation is incomplete. "
+        f"What number should come after the '{operator}' operator?"
+    )
+def detect_application_intent(message: str) -> dict | None:
+    """Detect explicit requests to launch desktop applications."""
+
+    if not isinstance(message, str) or not message.strip():
+        return None
+
+    normalized = message.lower().strip()
+    aliases = sorted(APPLICATIONS, key=len, reverse=True)
+    application_pattern = "|".join(re.escape(alias) for alias in aliases)
+
+    pattern = (
+        r"\b(?:open|launch|start|run)\s+(?:the\s+)?"
+        rf"(?P<application>{application_pattern})\b"
+    )
+
+    match = re.search(pattern, normalized)
+
+    if match:
+        application = match.group("application")
+    else:
+        unknown_pattern = (
+            r"\b(?:open|launch|start|run)\s+(?:the\s+)?"
+            r"(?P<application>[a-z0-9][a-z0-9 .+#_-]{0,40}?)"
+            r"(?=\s+(?:please|for me|now)\b|[?.!,]|$)"
+        )
+        unknown_match = re.search(unknown_pattern, normalized)
+
+        if not unknown_match:
+            return None
+
+        application = unknown_match.group("application").strip()
+
+    return {
+        "tool_name": "open_application",
+        "arguments": {"application": application},
+    }
+
+
+def detect_tool_intent(message: str) -> dict | None:
+    """Detect whether a message requests an available tool."""
+
+    if not isinstance(message, str) or not message.strip():
+        return None
+
+    lower = message.lower()
+    if re.search(
+        r"\b(what should i focus on today|daily briefing|priorities today|"
+        r"overdue tasks|scheduled for tomorrow|summarize my progress today)\b",
+        lower,
+    ):
+        arguments = {}
+        if "scheduled for tomorrow" in lower:
+            arguments["date"] = "tomorrow"
+        elif "today" in lower or "daily briefing" in lower:
+            arguments["date"] = "today"
+        return {"tool_name": "daily_briefing", "arguments": arguments}
+    application_intent = detect_application_intent(message)
+
+    if application_intent is not None:
+        return application_intent
+
+    reminder_intent = detect_reminder_intent(message)
+    if reminder_intent is not None:
+        return reminder_intent
+
+    task_intent = detect_task_intent(message)
+    if task_intent is not None:
+        return task_intent
+
+    normalized = message.lower().strip()
+
+    # Date/time detection
+    for pattern in DATETIME_PATTERNS:
+        if re.search(pattern, normalized):
+            return {
+                "tool_name": "current_datetime",
+                "arguments": {},
+            }
+
+    # Calculator detection
+    expression = _extract_calculation(normalized)
+
+    if expression is not None:
+        return {
+            "tool_name": "calculator",
+            "arguments": {
+                "expression": expression,
+            },
+        }
+
+    return None
