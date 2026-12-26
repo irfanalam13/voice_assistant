@@ -78,6 +78,15 @@ def build_tool_response(tool_result: dict) -> str:
 
     if tool_name == "open_application":
         return f"Opened {result['application']}."
+    if tool_name == "open_website":
+        return f"Opened {result['url']} in your browser."
+
+    if tool_name == "open_url":
+        return f"Opened {result['url']} in your browser."
+
+    if tool_name == "search_web":
+        return f"Opened Google search results for: {result['url']}"
+
 
     if tool_name == "reminder_create":
         reminder = tool_result["result"]

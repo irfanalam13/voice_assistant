@@ -216,6 +216,63 @@ def detect_application_intent(message: str) -> dict | None:
     }
 
 
+
+def detect_browser_intent(message: str) -> dict | None:
+    """Detect explicit website navigation and web-search requests."""
+
+    if not isinstance(message, str) or not message.strip():
+        return None
+
+    normalized = message.strip()
+
+    search_match = re.match(
+        r"^(?:search(?:\s+the\s+web)?(?:\s+for)?|google)\s+(.+?)\s*[?.!]*$",
+        normalized,
+        re.IGNORECASE,
+    )
+
+    if search_match:
+        query = search_match.group(1).strip()
+        if query:
+            return {
+                "tool_name": "search_web",
+                "arguments": {"query": query},
+            }
+
+    website_match = re.match(
+        r"^(?:open|visit|go\s+to|navigate\s+to)\s+(?:the\s+)?(.+?)\s*[?.!]*$",
+        normalized,
+        re.IGNORECASE,
+    )
+
+    if not website_match:
+        return None
+
+    destination = website_match.group(1).strip()
+
+    # Known desktop applications must retain their existing behavior.
+    if destination.lower() in APPLICATIONS:
+        return None
+
+    # URLs and domain-like destinations are browser requests.
+    if (
+        "://" in destination
+        or "." in destination
+        or destination.lower() in {
+            "google", "youtube", "github", "facebook", "wikipedia",
+            "stackoverflow", "reddit", "duckduckgo", "python docs",
+            "mdn", "mozilla", "openai", "chatgpt",
+        }
+        or " website" in destination.lower()
+    ):
+        return {
+            "tool_name": "open_website",
+            "arguments": {"website": destination},
+        }
+
+    return None
+
+
 def detect_tool_intent(message: str) -> dict | None:
     """Detect whether a message requests an available tool."""
 
@@ -234,8 +291,24 @@ def detect_tool_intent(message: str) -> dict | None:
         elif "today" in lower or "daily briefing" in lower:
             arguments["date"] = "today"
         return {"tool_name": "daily_briefing", "arguments": arguments}
-    application_intent = detect_application_intent(message)
+    # Preserve known desktop application aliases first.
+    normalized_message = message.lower().strip()
+    known_application = any(
+        re.search(
+            rf"\b(?:open|launch|start|run)\s+(?:the\s+)?{re.escape(alias)}\b",
+            normalized_message,
+        )
+        for alias in sorted(APPLICATIONS, key=len, reverse=True)
+    )
 
+    if known_application:
+        return detect_application_intent(message)
+
+    browser_intent = detect_browser_intent(message)
+    if browser_intent is not None:
+        return browser_intent
+
+    application_intent = detect_application_intent(message)
     if application_intent is not None:
         return application_intent
 

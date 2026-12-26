@@ -273,3 +273,35 @@ def test_detect_unapproved_terminal_application():
         "tool_name": "open_application",
         "arguments": {"application": "terminal"},
     }
+
+@pytest.mark.parametrize(
+    "message, expected_tool, expected_argument",
+    [
+        ("Open GitHub", "open_website", "website"),
+        ("Open https://github.com", "open_website", "website"),
+        ("Visit Python docs", "open_website", "website"),
+        ("Go to unknown-example.com", "open_website", "website"),
+        ("Search for Django REST Framework", "search_web", "query"),
+        ("Search the web for Python tutorials", "search_web", "query"),
+        ("Google FastAPI documentation", "search_web", "query"),
+    ],
+)
+def test_detect_browser_intent(message, expected_tool, expected_argument):
+    result = detect_tool_intent(message)
+
+    assert result["tool_name"] == expected_tool
+    assert expected_argument in result["arguments"]
+
+
+def test_known_desktop_app_still_uses_application_tool():
+    result = detect_tool_intent("Open Chrome")
+
+    assert result["tool_name"] == "open_application"
+    assert result["arguments"]["application"] == "chrome"
+
+
+def test_unknown_desktop_app_still_reaches_application_allowlist():
+    result = detect_tool_intent("Open Terminal")
+
+    assert result["tool_name"] == "open_application"
+    assert result["arguments"]["application"] == "terminal"

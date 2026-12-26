@@ -52,3 +52,36 @@ def test_dispatch_open_application(monkeypatch):
     assert result["status"] == "SUCCESS"
     assert result["tool_name"] == "open_application"
     assert result["result"]["application"] == "chrome"
+
+def test_dispatch_open_website(monkeypatch):
+    from app.tools import registry
+
+    monkeypatch.setitem(
+        registry.TOOLS["open_website"],
+        "function",
+        lambda website: {"url": "https://github.com", "status": "opened"},
+    )
+
+    result = handle_tool_request("Open GitHub")
+
+    assert result["status"] == "SUCCESS"
+    assert result["tool_name"] == "open_website"
+    assert result["result"]["url"] == "https://github.com"
+
+
+def test_dispatch_search_web(monkeypatch):
+    from app.tools import registry
+
+    monkeypatch.setitem(
+        registry.TOOLS["search_web"],
+        "function",
+        lambda query: {
+            "url": "https://www.google.com/search?q=python",
+            "status": "opened",
+        },
+    )
+
+    result = handle_tool_request("Search for Python")
+
+    assert result["status"] == "SUCCESS"
+    assert result["tool_name"] == "search_web"

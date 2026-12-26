@@ -19,12 +19,28 @@ from app.tools.reminder_tools import (
 )
 from app.planning.service import build_daily_briefing
 from app.tools.application_launcher import launch_application
+from app.tools.browser_control import open_url, open_website, search_web
 
 def daily_briefing(date=None) -> dict:
     return build_daily_briefing(date)
 
 
 TOOLS = {
+    "open_website": {
+        "description": "Open an approved website.",
+        "function": open_website,
+        "required_arguments": {"website"},
+    },
+    "open_url": {
+        "description": "Open a validated URL on an approved domain.",
+        "function": open_url,
+        "required_arguments": {"url"},
+    },
+    "search_web": {
+        "description": "Search the web using Google.",
+        "function": search_web,
+        "required_arguments": {"query"},
+    },
     "open_application": {
         "description": "Open an approved installed desktop application.",
         "function": launch_application,
