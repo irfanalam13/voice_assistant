@@ -55,10 +55,10 @@ def test_create_task_rejects_non_string_description(task_db):
 def test_due_date_is_normalized_to_utc(task_db):
     task = tasks.create_task(
         "Submit assignment",
-        due_at="2026-12-26T10:00:00+05:45",
+        due_at="2027-12-26T10:00:00+05:45",
     )
 
-    assert task["due_at"] == "2026-12-26T04:15:00+00:00"
+    assert task["due_at"] == "2027-12-26T04:15:00+00:00"
 
 
 def test_due_date_requires_timezone(task_db):
@@ -126,7 +126,7 @@ def test_update_task_changes_fields(task_db):
 def test_update_task_can_clear_due_date(task_db):
     task = tasks.create_task(
         "Task",
-        due_at="2026-12-26T10:00:00+05:45",
+        due_at="2027-12-26T10:00:00+05:45",
     )
 
     updated = tasks.update_task(task["id"], due_at=None)

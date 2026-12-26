@@ -25,6 +25,7 @@ import {
   createTask,
   completeTask,
   deleteTask,
+  updateTask,
   type AssistantTask,
 } from "@/lib/api";
 
@@ -200,6 +201,14 @@ export default function AssistantWorkspace() {
     "all" | "pending" | "completed"
   >("all");
   const [isTaskBusy, setIsTaskBusy] = useState(false);
+  const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
+  const [editingTaskDraft, setEditingTaskDraft] = useState<{
+    title: string;
+    description: string;
+    priority: AssistantTask["priority"];
+    status: AssistantTask["status"];
+    dueAt: string;
+  } | null>(null);
 
   const activeConversationRef = useRef<number | null>(null);
   const workspaceRequestRef = useRef(0);
@@ -413,6 +422,7 @@ export default function AssistantWorkspace() {
         setActiveConversation(remaining[0]?.id ?? null);
       }
       await refreshConversations();
+      await refreshTasks();
     } catch (requestError) {
       setError(getErrorMessage(requestError));
     } finally {
@@ -459,6 +469,7 @@ export default function AssistantWorkspace() {
         ]);
       }
       await refreshConversations();
+      await refreshTasks();
     } catch (requestError) {
       if (activeConversationRef.current === conversationId) {
         setDraft(message);
@@ -486,6 +497,7 @@ export default function AssistantWorkspace() {
       }
       await loadMessages(conversationId);
       await refreshConversations();
+      await refreshTasks();
     } catch (requestError) {
       if (activeConversationRef.current === conversationId) {
         setError(getErrorMessage(requestError));
@@ -581,6 +593,57 @@ export default function AssistantWorkspace() {
     setIsTaskBusy(true);
     try {
       await completeTask(taskId);
+      await refreshTasks();
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setIsTaskBusy(false);
+    }
+  }
+
+  function handleEditTask(task: AssistantTask) {
+    let dueAt = "";
+    if (task.due_at) {
+      const date = new Date(task.due_at);
+      const pad = (value: number) => String(value).padStart(2, "0");
+      dueAt = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+        date.getDate(),
+      )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+    setEditingTaskId(task.id);
+    setEditingTaskDraft({
+      title: task.title,
+      description: task.description,
+      priority: task.priority,
+      status: task.status,
+      dueAt,
+    });
+  }
+
+  function handleCancelTaskEdit() {
+    setEditingTaskId(null);
+    setEditingTaskDraft(null);
+  }
+
+  async function handleSaveTaskEdit(taskId: number) {
+    if (!editingTaskDraft) return;
+    if (!editingTaskDraft.title.trim()) {
+      setError("Task title cannot be empty.");
+      return;
+    }
+    setIsTaskBusy(true);
+    try {
+      await updateTask(taskId, {
+        title: editingTaskDraft.title.trim(),
+        description: editingTaskDraft.description,
+        priority: editingTaskDraft.priority,
+        status: editingTaskDraft.status,
+        due_at: editingTaskDraft.dueAt
+          ? new Date(editingTaskDraft.dueAt).toISOString()
+          : null,
+      });
+      setEditingTaskId(null);
+      setEditingTaskDraft(null);
       await refreshTasks();
     } catch (requestError) {
       setError(getErrorMessage(requestError));
@@ -803,31 +866,43 @@ export default function AssistantWorkspace() {
               <div className="task-items">
                 {tasks.map((task) => (
                   <article className="task-item" key={task.id}>
-                    <div>
-                      <strong>{task.title}</strong>
-                      <span>
-                        {task.priority} · {task.status}
-                        {task.due_at ? ` · ${task.due_at}` : ""}
-                      </span>
-                    </div>
-                    <div className="task-actions">
-                      {task.status !== "completed" && (
-                        <button
-                          disabled={isTaskBusy}
-                          onClick={() => void handleCompleteTask(task.id)}
-                          type="button"
-                        >
-                          Complete
-                        </button>
-                      )}
-                      <button
-                        disabled={isTaskBusy}
-                        onClick={() => void handleDeleteTask(task)}
-                        type="button"
-                      >
-                        Delete
-                      </button>
-                    </div>
+                    {editingTaskId === task.id && editingTaskDraft ? (
+                      <div className="task-edit-form">
+                        <input aria-label="Task title" value={editingTaskDraft.title}
+                          onChange={(event) => setEditingTaskDraft({ ...editingTaskDraft, title: event.target.value })} />
+                        <textarea aria-label="Task description" value={editingTaskDraft.description}
+                          onChange={(event) => setEditingTaskDraft({ ...editingTaskDraft, description: event.target.value })} />
+                        <select aria-label="Task priority" value={editingTaskDraft.priority}
+                          onChange={(event) => setEditingTaskDraft({ ...editingTaskDraft, priority: event.target.value as AssistantTask["priority"] })}>
+                          {["low", "medium", "high", "urgent"].map((priority) => <option key={priority} value={priority}>{priority}</option>)}
+                        </select>
+                        <select aria-label="Task status" value={editingTaskDraft.status}
+                          onChange={(event) => setEditingTaskDraft({ ...editingTaskDraft, status: event.target.value as AssistantTask["status"] })}>
+                          {["pending", "in_progress", "completed", "cancelled"].map((status) => <option key={status} value={status}>{status}</option>)}
+                        </select>
+                        <input aria-label="Task deadline" type="datetime-local" value={editingTaskDraft.dueAt}
+                          onChange={(event) => setEditingTaskDraft({ ...editingTaskDraft, dueAt: event.target.value })} />
+                        <div className="task-actions">
+                          <button disabled={isTaskBusy} onClick={() => void handleSaveTaskEdit(task.id)} type="button">Save</button>
+                          <button disabled={isTaskBusy} onClick={() => setEditingTaskDraft({ ...editingTaskDraft, dueAt: "" })} type="button">Clear deadline</button>
+                          <button disabled={isTaskBusy} onClick={handleCancelTaskEdit} type="button">Cancel</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div>
+                          <strong>{task.title}</strong>
+                          <span>{task.priority} · {task.status}{task.due_at ? ` · ${task.due_at}` : ""}</span>
+                        </div>
+                        <div className="task-actions">
+                          <button disabled={isTaskBusy} onClick={() => handleEditTask(task)} type="button">Edit</button>
+                          {task.status !== "completed" && (
+                            <button disabled={isTaskBusy} onClick={() => void handleCompleteTask(task.id)} type="button">Complete</button>
+                          )}
+                          <button disabled={isTaskBusy} onClick={() => void handleDeleteTask(task)} type="button">Delete</button>
+                        </div>
+                      </>
+                    )}
                   </article>
                 ))}
                 {tasks.length === 0 && (

@@ -208,6 +208,22 @@ export function completeTask(taskId: number): Promise<AssistantTask> {
   });
 }
 
+export function updateTask(
+  taskId: number,
+  updates: {
+    title?: string;
+    description?: string;
+    priority?: "low" | "medium" | "high" | "urgent";
+    due_at?: string | null;
+    status?: "pending" | "in_progress" | "completed" | "cancelled";
+  },
+): Promise<AssistantTask> {
+  return request(`/api/v1/tasks/${taskId}`, {
+    method: "PATCH",
+    body: JSON.stringify(updates),
+  });
+}
+
 export function deleteTask(taskId: number): Promise<void> {
   return request(`/api/v1/tasks/${taskId}?confirm=true`, {
     method: "DELETE",

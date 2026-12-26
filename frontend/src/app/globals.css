@@ -867,6 +867,27 @@ textarea:focus-visible {
   gap: 6px;
 }
 
+.task-edit-form {
+  display: grid;
+  width: 100%;
+  gap: 8px;
+}
+
+.task-edit-form input,
+.task-edit-form textarea,
+.task-edit-form select {
+  border: 1px solid rgba(167, 223, 181, 0.24);
+  border-radius: 8px;
+  background: #121b15;
+  color: #e7ede9;
+  padding: 8px;
+}
+
+.task-edit-form textarea {
+  min-height: 64px;
+  resize: vertical;
+}
+
 .privacy-note {
   margin: 10px 0 0;
   color: #657168;

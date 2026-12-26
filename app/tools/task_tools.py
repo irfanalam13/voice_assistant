@@ -17,8 +17,8 @@ def task_create(
     )
 
 
-def task_list(status: str | None = None) -> list[dict]:
-    return tasks.list_tasks(status=status)
+def task_list(status: str | None = None, priority: str | None = None) -> list[dict]:
+    return tasks.list_tasks(status=status, priority=priority)
 
 
 def task_get(task_id: int) -> dict | None:
@@ -30,7 +30,7 @@ def task_update(
     title: str | None = None,
     description: str | None = None,
     priority: str | None = None,
-    due_at=None,
+    due_at=tasks._UNSET,
     status: str | None = None,
 ) -> dict | None:
     kwargs = {}
@@ -40,7 +40,7 @@ def task_update(
         kwargs["description"] = description
     if priority is not None:
         kwargs["priority"] = priority
-    if due_at is not None:
+    if due_at is not tasks._UNSET:
         kwargs["due_at"] = due_at
     if status is not None:
         kwargs["status"] = status

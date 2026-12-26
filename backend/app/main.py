@@ -1,6 +1,7 @@
 import base64
 import binascii
 import io
+import sqlite3
 import tempfile
 from pathlib import Path as FilePath
 from typing import Annotated
@@ -78,6 +79,8 @@ def create_task_endpoint(request: TaskCreateRequest) -> TaskResponse:
         return TaskResponse(**task)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=500, detail="Task database operation failed.") from error
 
 
 @app.get("/api/v1/tasks", response_model=list[TaskResponse])
@@ -92,11 +95,16 @@ def list_tasks_endpoint(
         ]
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=500, detail="Task database operation failed.") from error
 
 
 @app.get("/api/v1/tasks/{task_id}", response_model=TaskResponse)
 def get_task_endpoint(task_id: Annotated[int, Path(gt=0)]) -> TaskResponse:
-    task = tasks.get_task(task_id)
+    try:
+        task = tasks.get_task(task_id)
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=500, detail="Task database operation failed.") from error
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
     return TaskResponse(**task)
@@ -123,6 +131,8 @@ def update_task_endpoint(
         )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=500, detail="Task database operation failed.") from error
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
     return TaskResponse(**task)
@@ -132,7 +142,10 @@ def update_task_endpoint(
 def complete_task_endpoint(
     task_id: Annotated[int, Path(gt=0)],
 ) -> TaskResponse:
-    task = tasks.complete_task(task_id)
+    try:
+        task = tasks.complete_task(task_id)
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=500, detail="Task database operation failed.") from error
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
     return TaskResponse(**task)
@@ -148,7 +161,11 @@ def delete_task_endpoint(
             status_code=409,
             detail="Explicit confirmation is required.",
         )
-    if not tasks.delete_task(task_id):
+    try:
+        deleted = tasks.delete_task(task_id)
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=500, detail="Task database operation failed.") from error
+    if not deleted:
         raise HTTPException(status_code=404, detail="Task not found.")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

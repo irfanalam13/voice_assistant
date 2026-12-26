@@ -91,7 +91,10 @@ def _validate_due_at(due_at: str | datetime | None) -> str | None:
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError("Due date must include a timezone.")
 
-    return parsed.astimezone(timezone.utc).isoformat()
+    normalized = parsed.astimezone(timezone.utc)
+    if normalized <= datetime.now(timezone.utc):
+        raise ValueError("Due date cannot be in the past.")
+    return normalized.isoformat()
 
 
 def initialize_tasks() -> None:
@@ -190,11 +193,14 @@ def get_task(task_id: int) -> dict | None:
 def list_tasks(
     status: str | None = None,
     limit: int = 100,
+    priority: str | None = None,
 ) -> list[dict]:
     """List tasks, optionally filtered by status."""
 
     if status is not None:
         _validate_status(status)
+    if priority is not None:
+        _validate_priority(priority)
 
     if (
         not isinstance(limit, int)
@@ -212,9 +218,15 @@ def list_tasks(
 
     parameters = []
 
+    filters = []
     if status is not None:
-        query += " WHERE status = ?"
+        filters.append("status = ?")
         parameters.append(status)
+    if priority is not None:
+        filters.append("priority = ?")
+        parameters.append(priority)
+    if filters:
+        query += " WHERE " + " AND ".join(filters)
 
     query += """
         ORDER BY

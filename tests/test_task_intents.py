@@ -61,11 +61,12 @@ def test_delete_requires_explicit_confirmation(task_db):
     assert intent["arguments"]["confirmed"] is True
 
 
-def test_ambiguous_relative_due_date_requests_timezone(task_db):
+def test_relative_due_date_uses_configured_timezone(task_db):
     intent = detect_tool_intent(
         "Create a task to submit report due tomorrow at 5pm"
     )
-    assert intent["tool_name"] == "task_needs_clarification"
+    assert intent["tool_name"] == "task_create"
+    assert intent["arguments"]["due_at"].endswith("+00:00")
 
 
 def test_information_question_does_not_create_task(task_db):

@@ -31,7 +31,7 @@ TOOLS = {
         "description": "List tasks.",
         "function": task_list,
         "required_arguments": set(),
-        "optional_arguments": {"status"},
+        "optional_arguments": {"status", "priority"},
     },
     "task_get": {
         "description": "Retrieve task details.",
