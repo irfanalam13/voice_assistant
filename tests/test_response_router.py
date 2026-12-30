@@ -600,6 +600,49 @@ def test_ambiguous_irru_asr_substitution_does_not_execute(monkeypatch):
     assert result["response"] == "Please repeat the command."
 
 
+def test_exact_whisper_hallucinated_position_routes_coordinate_click(
+    monkeypatch,
+):
+    from app.tools import registry
+
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: pytest.fail("Explicit command must not reach memory"),
+    )
+    calls = []
+    monkeypatch.setitem(
+        registry.TOOLS["click_pointer"],
+        "function",
+        lambda **arguments: calls.append(arguments) or {
+            "success": True,
+            "input_sent": True,
+        },
+    )
+    result = route_request(
+        "click on the center of the screen. "
+        "IRRU desktop control mouse keyboard type text press Enter "
+        "click scroll drag"
+    )
+    assert result["status"] == "TOOL_EXECUTED"
+    assert calls == [{"position": "center", "confirmed": False}]
+
+
+def test_mixed_position_action_never_reaches_tool_or_llm(monkeypatch):
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: pytest.fail("Ambiguous command must not reach memory"),
+    )
+    monkeypatch.setattr(
+        "app.response_router.generate_response",
+        lambda *args, **kwargs: pytest.fail("Ambiguous command must not reach LLM"),
+    )
+    result = route_request(
+        "Click on the center and press Enter."
+    )
+    assert result["status"] == "NEEDS_CLARIFICATION"
+    assert "multiple or conflicting" in result["response"]
+
+
 def test_ambiguous_type_tap_never_reaches_tool_or_llm(monkeypatch):
     monkeypatch.setattr(
         "app.response_router.retrieve_fact",

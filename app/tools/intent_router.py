@@ -35,6 +35,101 @@ OPERATOR_WORDS = {
     r"\bmodulo\b": "%",
 }
 
+KNOWN_WHISPER_HALLUCINATION_TAILS = (
+    "IRRU desktop control mouse keyboard type text press Enter "
+    "click scroll drag",
+    "Thanks for watching",
+)
+
+
+def _strip_known_whisper_hallucination_tails(text: str) -> str:
+    cleaned = text.strip()
+    changed = True
+    while changed:
+        changed = False
+        for tail in KNOWN_WHISPER_HALLUCINATION_TAILS:
+            pattern = rf"\s*[.!?]*\s*{re.escape(tail)}\s*[.!?]*$"
+            stripped = re.sub(pattern, "", cleaned, flags=re.I)
+            if stripped != cleaned:
+                cleaned = stripped.strip()
+                changed = True
+    return cleaned
+
+
+def _coordinate_click_intent(text: str) -> dict | None:
+    cleaned = _strip_known_whisper_hallucination_tails(text)
+    lower = cleaned.lower()
+    position_pattern = (
+        r"(center|middle|top[- ]left|top[- ]right|"
+        r"bottom[- ]left|bottom[- ]right)"
+    )
+    full_match = re.fullmatch(
+        r"click\s+(?:on\s+|at\s+|in\s+)?(?:the\s+)?"
+        + position_pattern
+        + r"(?:\s+of\s+(?:the\s+)?screen|\s+corner)?"
+        r"(?:\s+confirmed)?[!.?]*",
+        cleaned,
+        re.I,
+    )
+    if full_match:
+        location = full_match.group(1).lower().replace(" ", "-")
+        position = {
+            "center": "center",
+            "middle": "center",
+            "top-left": "top-left",
+            "top-right": "top-right",
+            "bottom-left": "bottom-left",
+            "bottom-right": "bottom-right",
+        }[location]
+        return {
+            "tool_name": "click_pointer",
+            "arguments": {
+                "position": position,
+                "confirmed": bool(re.search(r"\bconfirmed\b", lower)),
+            },
+        }
+
+    remainder_match = re.match(
+        r"^click\s+(?:on\s+|at\s+|in\s+)?(?:the\s+)?"
+        + position_pattern
+        + r"(?:\s+of\s+(?:the\s+)?screen|\s+corner)?(.*)$",
+        cleaned,
+        re.I,
+    )
+    if remainder_match:
+        remainder = remainder_match.group(2).strip().lower()
+        allowed_remainder = re.fullmatch(
+            r"(?:[,.!?]\s*)?(?:(?:please|now|confirmed)\s*)*",
+            remainder,
+        )
+        if allowed_remainder:
+            location = remainder_match.group(1).lower().replace(" ", "-")
+            position = {
+                "center": "center",
+                "middle": "center",
+                "top-left": "top-left",
+                "top-right": "top-right",
+                "bottom-left": "bottom-left",
+                "bottom-right": "bottom-right",
+            }[location]
+            return {
+                "tool_name": "click_pointer",
+                "arguments": {
+                    "position": position,
+                    "confirmed": bool(re.search(r"\bconfirmed\b", remainder)),
+                },
+            }
+        return {
+            "tool_name": "desktop_needs_clarification",
+            "arguments": {
+                "message": (
+                    "That transcript contains multiple or conflicting "
+                    "desktop actions. Please repeat one command at a time."
+                ),
+            },
+        }
+    return None
+
 
 def _extract_calculation(message: str) -> str | None:
     """Extract a simple arithmetic expression from natural language."""
@@ -334,30 +429,9 @@ def detect_desktop_intent(message: str) -> dict | None:
     if re.fullmatch(r"(?:click|left[- ]click)\s*[!.]*", lower):
         return {"tool_name": "click_pointer", "arguments": {"button": "left", "count": 1}}
 
-    coordinate_click = re.match(
-        r"^click\s+(?:on\s+|at\s+|in\s+)?"
-        r"(?:the\s+)?"
-        r"(center|middle|top[- ]left|bottom[- ]right)"
-        r"(?:\s+of\s+(?:the\s+)?screen|\s+corner)?"
-        r"(?:\s+confirmed)?[!.]*$",
-        text,
-        re.I,
-    )
-    if coordinate_click:
-        location = coordinate_click.group(1).lower().replace(" ", "-")
-        position = {
-            "center": "center",
-            "middle": "center",
-            "top-left": "top-left",
-            "bottom-right": "bottom-right",
-        }[location]
-        return {
-            "tool_name": "click_pointer",
-            "arguments": {
-                "position": position,
-                "confirmed": bool(re.search(r"\bconfirmed\b", lower)),
-            },
-        }
+    coordinate_click = _coordinate_click_intent(text)
+    if coordinate_click is not None:
+        return coordinate_click
 
     scroll = re.search(r"\bscroll\s+(up|down)(?:\s+(?:by\s+)?(\d+)\s*(?:steps?)?)?", lower)
     if scroll:

@@ -91,6 +91,8 @@ def test_natural_directional_mouse_move_intent():
         ("Click in the middle of the screen.", "center"),
         ("Click at the top-left corner.", "top-left"),
         ("Click at the bottom-right corner.", "bottom-right"),
+        ("Click at the top-right corner.", "top-right"),
+        ("Click at the bottom-left corner.", "bottom-left"),
     ],
 )
 def test_coordinate_click_intents(message, position):
@@ -106,6 +108,32 @@ def test_coordinate_click_confirmed():
         "Click at the top-left corner confirmed."
     )
     assert intent["arguments"]["confirmed"] is True
+
+
+def test_exact_whisper_hallucination_tail_does_not_break_position():
+    intent = detect_desktop_intent(
+        "click on the center of the screen. "
+        "IRRU desktop control mouse keyboard type text press Enter "
+        "click scroll drag"
+    )
+    assert intent == {
+        "tool_name": "click_pointer",
+        "arguments": {"position": "center", "confirmed": False},
+    }
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Click on the center and press Enter.",
+        "Click at the top-left corner then type hello.",
+        "Click the bottom-right corner and tap the Login button.",
+    ],
+)
+def test_mixed_position_action_requests_clarification(message):
+    intent = detect_desktop_intent(message)
+    assert intent["tool_name"] == "desktop_needs_clarification"
+    assert "multiple or conflicting" in intent["arguments"]["message"]
 
 
 @pytest.mark.parametrize(

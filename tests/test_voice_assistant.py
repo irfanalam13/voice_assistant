@@ -612,6 +612,38 @@ def test_ambiguous_type_tap_voice_requests_clarification(monkeypatch):
     assert spoken == [response]
 
 
+def test_exact_whisper_hallucinated_position_voice_routes_coordinate_click(
+    monkeypatch,
+):
+    from app import response_router
+
+    monkeypatch.setattr(
+        response_router,
+        "retrieve_fact",
+        lambda question: pytest.fail("Explicit command must not reach memory"),
+    )
+    calls = []
+    monkeypatch.setitem(
+        registry.TOOLS["click_pointer"],
+        "function",
+        lambda **arguments: calls.append(arguments) or {
+            "success": True,
+            "input_sent": True,
+            "message": "Desktop input sent.",
+        },
+    )
+    spoken = _stub_recorded_voice_routing(
+        monkeypatch,
+        "click on the center of the screen. "
+        "IRRU desktop control mouse keyboard type text press Enter "
+        "click scroll drag",
+    )
+    response = assistant._process_recorded_audio("audio.wav")
+    assert calls == [{"position": "center", "confirmed": False}]
+    assert response == "Desktop input sent."
+    assert spoken == ["Desktop input sent."]
+
+
 def test_recognized_voice_tool_error_is_reported(monkeypatch, capsys):
     from app import response_router
 

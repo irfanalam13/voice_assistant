@@ -117,6 +117,10 @@ def click_pointer(
             x, y = width // 2, height // 2
         elif position == "top-left":
             x, y = 0, 0
+        elif position == "top-right":
+            x, y = width - 1, 0
+        elif position == "bottom-left":
+            x, y = 0, height - 1
         elif position == "bottom-right":
             x, y = width - 1, height - 1
         else:

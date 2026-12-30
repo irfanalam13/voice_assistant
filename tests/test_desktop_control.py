@@ -77,7 +77,21 @@ def test_coordinate_click_requires_confirmation(monkeypatch):
         tools.click_pointer(position="center")
 
 
-def test_coordinate_click_maps_center_from_screen_dimensions(monkeypatch):
+@pytest.mark.parametrize(
+    ("position", "expected"),
+    [
+        ("center", (960, 540)),
+        ("top-left", (0, 0)),
+        ("top-right", (1919, 0)),
+        ("bottom-left", (0, 1079)),
+        ("bottom-right", (1919, 1079)),
+    ],
+)
+def test_coordinate_click_maps_position_from_screen_dimensions(
+    monkeypatch,
+    position,
+    expected,
+):
     calls = []
     monkeypatch.setattr(
         tools,
@@ -106,9 +120,9 @@ def test_coordinate_click_maps_center_from_screen_dimensions(monkeypatch):
         "execute_verified",
         lambda tool_name, action_fn, **kwargs: action_fn(),
     )
-    tools.click_pointer(position="center", confirmed=True)
+    tools.click_pointer(position=position, confirmed=True)
     assert calls == [
-        ("move", 960, 540),
+        ("move", expected[0], expected[1]),
         ("click", "left", 1, True),
     ]
 
