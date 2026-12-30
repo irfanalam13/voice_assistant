@@ -20,12 +20,116 @@ from app.tools.reminder_tools import (
 from app.planning.service import build_daily_briefing
 from app.tools.application_launcher import launch_application
 from app.tools.browser_control import open_url, open_website, search_web
+from app.tools.desktop_control.tools import (
+    get_desktop_capabilities,
+    desktop_capture_screen,
+    move_pointer,
+    click_pointer,
+    scroll_pointer,
+    drag_pointer,
+    desktop_type_text,
+    desktop_press_key,
+    desktop_release_all_inputs,
+    stop_desktop_control,
+    start_desktop_control,
+    locate_desktop_text,
+    locate_and_click_desktop_text,
+    locate_and_move_desktop_text,
+    describe_desktop_screen,
+    select_and_copy,
+)
 
 def daily_briefing(date=None) -> dict:
     return build_daily_briefing(date)
 
 
 TOOLS = {
+    "start_desktop_control": {
+        "description": "Start or resume desktop control.",
+        "function": start_desktop_control,
+        "required_arguments": set(),
+    },
+    "get_desktop_capabilities": {
+        "description": "Get desktop-control backend capabilities.",
+        "function": get_desktop_capabilities,
+        "required_arguments": set(),
+    },
+    "capture_screen": {
+        "description": "Capture a supported desktop observation.",
+        "function": desktop_capture_screen,
+        "required_arguments": set(),
+    },
+    "locate_desktop_text": {
+        "description": "Capture locally and locate visible text with OCR.",
+        "function": locate_desktop_text,
+        "required_arguments": {"target"},
+    },
+    "locate_and_click_desktop_text": {
+        "description": "Fresh screenshot OCR grounding followed by one confirmed click.",
+        "function": locate_and_click_desktop_text,
+        "required_arguments": {"target"},
+        "optional_arguments": {"confirmed", "count"},
+    },
+    "locate_and_move_desktop_text": {
+        "description": "Fresh screenshot OCR grounding followed by pointer movement.",
+        "function": locate_and_move_desktop_text,
+        "required_arguments": {"target"},
+    },
+    "describe_desktop_screen": {
+        "description": "Capture and locally OCR visible text.",
+        "function": describe_desktop_screen,
+        "required_arguments": set(),
+    },
+    "move_pointer": {
+        "description": "Move the pointer absolutely or relatively.",
+        "function": move_pointer,
+        "required_arguments": set(),
+        "optional_arguments": {"x", "y", "dx", "dy"},
+    },
+    "click_pointer": {
+        "description": "Send a bounded pointer click.",
+        "function": click_pointer,
+        "required_arguments": set(),
+        "optional_arguments": {"button", "count", "confirmed"},
+    },
+    "scroll_pointer": {
+        "description": "Send bounded scroll input.",
+        "function": scroll_pointer,
+        "required_arguments": {"steps"},
+    },
+    "drag_pointer": {
+        "description": "Send bounded pointer drag input.",
+        "function": drag_pointer,
+        "required_arguments": {"x1", "y1", "x2", "y2"},
+        "optional_arguments": {"confirmed"},
+    },
+    "type_text": {
+        "description": "Type bounded ordinary text.",
+        "function": desktop_type_text,
+        "required_arguments": {"text"},
+        "optional_arguments": {"confirmed"},
+    },
+    "press_key": {
+        "description": "Press an allowlisted key or shortcut.",
+        "function": desktop_press_key,
+        "required_arguments": {"key"},
+        "optional_arguments": {"confirmed"},
+    },
+    "select_and_copy": {
+        "description": "Send select-all then copy shortcuts.",
+        "function": select_and_copy,
+        "required_arguments": set(),
+    },
+    "release_all_inputs": {
+        "description": "Release held desktop inputs.",
+        "function": desktop_release_all_inputs,
+        "required_arguments": set(),
+    },
+    "stop_desktop_control": {
+        "description": "Stop desktop control and release inputs.",
+        "function": stop_desktop_control,
+        "required_arguments": set(),
+    },
     "open_website": {
         "description": "Open an approved website.",
         "function": open_website,

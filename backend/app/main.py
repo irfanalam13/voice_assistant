@@ -57,6 +57,7 @@ from backend.app.schemas.reminders import (
     ReminderDeliveryResult,
 )
 from app.planning.service import build_daily_briefing
+from app.tools.desktop_control.controller import desktop_controller
 from backend.app.services.chat import process_chat_message
 
 app = FastAPI(
@@ -93,6 +94,21 @@ def get_configured_timezone() -> dict[str, str]:
             detail=f"Configured timezone '{timezone_name}' is invalid.",
         ) from error
     return {"timezone": timezone_name}
+
+
+@app.get("/api/v1/desktop/capabilities")
+def desktop_capabilities_endpoint() -> dict:
+    return desktop_controller.capabilities()
+
+
+@app.get("/api/v1/desktop/status")
+def desktop_status_endpoint() -> dict:
+    return desktop_controller.status()
+
+
+@app.post("/api/v1/desktop/stop")
+def desktop_stop_endpoint() -> dict:
+    return vars(desktop_controller.stop())
 
 
 @app.get("/api/v1/planning/briefing")

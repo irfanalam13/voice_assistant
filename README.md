@@ -107,6 +107,22 @@ today".
 
 ## Configuration
 
+## Desktop control (GNOME/Wayland)
+
+Desktop input uses `ydotool`/uinput. Install and configure it explicitly:
+
+```bash
+sudo apt install ydotool
+sudo usermod -aG input "$USER"
+# Log out and back in, then enable/start ydotoold for the user session.
+ydotool debug
+```
+
+The current implementation provides capability detection and bounded
+mouse/keyboard input tools, but not portal-backed screenshots or visual
+grounding. It does not claim screen awareness until a permission-controlled
+capture backend is available.
+
 Audio settings are documented in [.env.example](.env.example). Existing
 `jarvis_*` temporary/database/path identifiers are internal compatibility names
 and are not the assistant's visible identity.

@@ -224,37 +224,27 @@ def detect_browser_intent(message: str) -> dict | None:
         return None
 
     normalized = message.strip()
-
     search_match = re.match(
         r"^(?:search(?:\s+the\s+web)?(?:\s+for)?|google)\s+(.+?)\s*[?.!]*$",
         normalized,
         re.IGNORECASE,
     )
-
     if search_match:
         query = search_match.group(1).strip()
         if query:
-            return {
-                "tool_name": "search_web",
-                "arguments": {"query": query},
-            }
+            return {"tool_name": "search_web", "arguments": {"query": query}}
 
     website_match = re.match(
         r"^(?:open|visit|go\s+to|navigate\s+to)\s+(?:the\s+)?(.+?)\s*[?.!]*$",
         normalized,
         re.IGNORECASE,
     )
-
     if not website_match:
         return None
 
     destination = website_match.group(1).strip()
-
-    # Known desktop applications must retain their existing behavior.
     if destination.lower() in APPLICATIONS:
         return None
-
-    # URLs and domain-like destinations are browser requests.
     if (
         "://" in destination
         or "." in destination
@@ -265,10 +255,124 @@ def detect_browser_intent(message: str) -> dict | None:
         }
         or " website" in destination.lower()
     ):
+        return {"tool_name": "open_website", "arguments": {"website": destination}}
+    return None
+
+
+def detect_desktop_intent(message: str) -> dict | None:
+    if not isinstance(message, str) or not message.strip():
+        return None
+    text = message.strip()
+    lower = text.lower()
+
+    if re.search(r"\b(stop controlling (?:the )?(?:computer|desktop)|irru stop|stop desktop)\b", lower):
+        return {"tool_name": "stop_desktop_control", "arguments": {}}
+    if re.search(r"\b(start controlling (?:the )?(?:computer|desktop)|irru start|start desktop)\b", lower):
+        return {"tool_name": "start_desktop_control", "arguments": {}}
+
+    absolute = re.search(
+        r"\bmove(?:\s+the)?(?:\s+mouse|\s+pointer)?\s+to\s+x\s+(\d+)\s+y\s+(\d+)",
+        lower,
+    )
+    if absolute:
+        return {"tool_name": "move_pointer", "arguments": {
+            "x": int(absolute.group(1)), "y": int(absolute.group(2)),
+        }}
+
+    relative = re.search(
+        r"\bmove(?:\s+the)?(?:\s+mouse|\s+pointer)?\s+(?:by\s+)?([+-]?\d+)\s*,?\s*([+-]?\d+)",
+        lower,
+    )
+    if relative:
+        return {"tool_name": "move_pointer", "arguments": {
+            "dx": int(relative.group(1)), "dy": int(relative.group(2)),
+        }}
+
+    grounded_double = re.match(r"^double[- ]click\s+(?:the\s+)?(.+?)(?:\s+confirmed)?[!.]*$", text, re.I)
+    if grounded_double:
+        target = re.sub(r"\s+confirmed\s*$", "", grounded_double.group(1), flags=re.I).strip()
         return {
-            "tool_name": "open_website",
-            "arguments": {"website": destination},
+            "tool_name": "locate_and_click_desktop_text",
+            "arguments": {"target": target, "count": 2, "confirmed": bool(re.search(r"\bconfirmed\b", lower))},
         }
+    if re.search(r"\bdouble[- ]click\b", lower):
+        return {"tool_name": "click_pointer", "arguments": {"button": "left", "count": 2}}
+    if re.search(r"\bright[- ]click\b", lower):
+        return {
+            "tool_name": "click_pointer",
+            "arguments": {
+                "button": "right",
+                "count": 1,
+                "confirmed": bool(re.search(r"\bconfirmed\b", lower)),
+            },
+        }
+    if re.fullmatch(r"(?:click|left[- ]click)\s*[!.]*", lower):
+        return {"tool_name": "click_pointer", "arguments": {"button": "left", "count": 1}}
+
+    scroll = re.search(r"\bscroll\s+(up|down)(?:\s+(?:by\s+)?(\d+)\s*(?:steps?)?)?", lower)
+    if scroll:
+        steps = int(scroll.group(2) or 3)
+        if scroll.group(1) == "up":
+            steps = -steps
+        return {"tool_name": "scroll_pointer", "arguments": {"steps": steps}}
+
+    drag = re.search(
+        r"\bdrag\s+from\s+x\s+(\d+)\s+y\s+(\d+)\s+to\s+x\s+(\d+)\s+y\s+(\d+)",
+        lower,
+    )
+    if drag:
+        return {"tool_name": "drag_pointer", "arguments": {
+            "x1": int(drag.group(1)), "y1": int(drag.group(2)),
+            "x2": int(drag.group(3)), "y2": int(drag.group(4)),
+            "confirmed": bool(re.search(r"\bconfirmed\b", lower)),
+        }}
+
+    type_match = re.match(r"^type\s+(.+)$", text, re.I)
+    if type_match:
+        typed = type_match.group(1).strip()
+        typed = re.sub(r"[.!?]\s*$", "", typed)
+        confirmed = bool(re.search(r"\bconfirmed\s*$", typed, re.I))
+        typed = re.sub(r"\s+confirmed\s*$", "", typed, flags=re.I).strip()
+        return {
+            "tool_name": "type_text",
+            "arguments": {"text": typed, "confirmed": confirmed},
+        }
+
+    if re.search(r"\bselect\s+all\s+(?:and\s+)?copy\b", lower):
+        return {"tool_name": "select_and_copy", "arguments": {}}
+
+    press_match = re.match(r"^press\s+(enter|escape|tab|backspace|delete|arrow\s+(?:left|right|up|down))\s*[!.]*$", text, re.I)
+    if press_match:
+        key = press_match.group(1).lower().replace("arrow ", "arrow")
+        return {"tool_name": "press_key", "arguments": {"key": key}}
+
+    if re.search(r"\btake\s+(?:a\s+)?screenshot\b.*\b(?:tell|describe|what).*screen\b", lower):
+        return {"tool_name": "describe_desktop_screen", "arguments": {}}
+    if re.search(r"\btake\s+(?:a\s+)?screenshot\b", lower):
+        return {"tool_name": "capture_screen", "arguments": {}}
+
+    move_target = re.match(r"^move(?:\s+the)?\s+(?:mouse|pointer)\s+to\s+(?:the\s+)?(.+?)\s*[!.]*$", text, re.I)
+    if move_target:
+        target = move_target.group(1).strip()
+        if target.lower() not in {"top-right corner", "top left corner", "bottom-right corner", "bottom-left corner"}:
+            return {"tool_name": "locate_and_move_desktop_text", "arguments": {"target": target}}
+
+    grounded_click = re.match(
+        r"^click\s+(?:the\s+)?(.+?)(?:\s+icon)?\s*(?:confirmed)?[!.]*$",
+        text,
+        re.I,
+    )
+    if grounded_click:
+        target = re.sub(r"\s+(?:icon|confirmed)\s*$", "", grounded_click.group(1), flags=re.I).strip()
+        target = re.sub(r"^the\s+", "", target, flags=re.I).strip()
+        if target and target.lower() not in {"link"}:
+            return {
+                "tool_name": "locate_and_click_desktop_text",
+                "arguments": {
+                    "target": target,
+                    "confirmed": bool(re.search(r"\bconfirmed\b", lower)),
+                },
+            }
 
     return None
 
@@ -278,6 +382,10 @@ def detect_tool_intent(message: str) -> dict | None:
 
     if not isinstance(message, str) or not message.strip():
         return None
+
+    desktop_intent = detect_desktop_intent(message)
+    if desktop_intent is not None:
+        return desktop_intent
 
     lower = message.lower()
     if re.search(

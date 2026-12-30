@@ -1,0 +1,128 @@
+from app.tools.desktop_control.controller import desktop_controller
+from app.tools.desktop_control.screen_capture import capture_screen
+from app.tools.desktop_control.visual_grounding import describe_screen, locate_text
+
+
+def get_desktop_capabilities() -> dict:
+    return desktop_controller.capabilities()
+
+
+def desktop_capture_screen() -> dict:
+    return capture_screen()
+
+
+def describe_desktop_screen() -> dict:
+    capture = capture_screen()
+    if not capture.get("success"):
+        return capture
+    result = describe_screen(capture)
+    if result.get("success"):
+        return {
+            "success": True,
+            "text": result["text"],
+            "message": "Fresh local OCR observation:",
+        }
+    return result
+
+
+def start_desktop_control() -> dict:
+    return vars(desktop_controller.start())
+
+
+def locate_desktop_text(target: str) -> dict:
+    capture = capture_screen()
+    return locate_text(capture, target)
+
+
+def locate_and_click_desktop_text(target: str, confirmed: bool = False, count: int = 1) -> dict:
+    if not confirmed:
+        raise RuntimeError("Screen-targeted clicking requires explicit confirmation.")
+    capture = capture_screen()
+    located = locate_text(capture, target)
+    if not located.get("success"):
+        return located
+    point = located["target"]
+    moved = desktop_controller.move_absolute(point["x"], point["y"])
+    clicked = desktop_controller.click("left", count)
+    post_capture = capture_screen()
+    sent = moved.input_sent and clicked.input_sent
+    return {
+        "success": sent,
+        "input_sent": sent,
+        "verified": False,
+        "target": located["target"],
+        "post_capture_supported": post_capture.get("supported"),
+        "message": (
+            "Grounded target input sent. Post-action observation was captured "
+            "but the UI result was not semantically verified."
+            if sent
+            else "Grounded target input was not confirmed."
+        ),
+    }
+
+
+def locate_and_move_desktop_text(target: str) -> dict:
+    capture = capture_screen()
+    located = locate_text(capture, target)
+    if not located.get("success"):
+        return located
+    point = located["target"]
+    moved = desktop_controller.move_absolute(point["x"], point["y"])
+    return {
+        "success": moved.success,
+        "input_sent": moved.input_sent,
+        "verified": False,
+        "target": located["target"],
+        "message": "Pointer moved to the grounded target. Result was not visually verified.",
+    }
+
+
+def move_pointer(x: int | None = None, y: int | None = None, dx: int | None = None, dy: int | None = None) -> dict:
+    if x is not None or y is not None:
+        if x is None or y is None:
+            raise ValueError("Absolute pointer movement requires both x and y.")
+        result = desktop_controller.move_absolute(x, y)
+    else:
+        if dx is None or dy is None:
+            raise ValueError("Relative pointer movement requires both dx and dy.")
+        result = desktop_controller.move_relative(dx, dy)
+    return vars(result)
+
+
+def click_pointer(button: str = "left", count: int = 1, confirmed: bool = False) -> dict:
+    return vars(desktop_controller.click(button, count, confirmed))
+
+
+def scroll_pointer(steps: int) -> dict:
+    return vars(desktop_controller.scroll(steps))
+
+
+def drag_pointer(x1: int, y1: int, x2: int, y2: int, confirmed: bool = False) -> dict:
+    return vars(desktop_controller.drag(x1, y1, x2, y2, confirmed))
+
+
+def desktop_type_text(text: str, confirmed: bool = False) -> dict:
+    return vars(desktop_controller.type_text(text, confirmed))
+
+
+def desktop_press_key(key: str, confirmed: bool = False) -> dict:
+    return vars(desktop_controller.press_key(key, confirmed))
+
+
+def select_and_copy() -> dict:
+    select = desktop_controller.press_key("ctrl+a")
+    copy = desktop_controller.press_key("ctrl+c")
+    return {
+        "success": select.success and copy.success,
+        "input_sent": select.input_sent and copy.input_sent,
+        "verified": False,
+        "message": "Select-all and copy input sent. Result was not visually verified.",
+    }
+
+
+def desktop_release_all_inputs() -> dict:
+    return vars(desktop_controller.release_all())
+
+
+def stop_desktop_control() -> dict:
+    return vars(desktop_controller.stop())

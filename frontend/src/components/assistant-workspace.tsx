@@ -36,6 +36,8 @@ import {
   createReminder,
   updateReminder,
   getDailyBriefing,
+  getDesktopStatus,
+  stopDesktopControl,
   type AssistantTask,
   type AssistantReminder,
   type DailyBriefing,
@@ -238,6 +240,7 @@ export default function AssistantWorkspace() {
   const [briefingLoading, setBriefingLoading] = useState(false);
   const [briefingError, setBriefingError] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
+  const [desktopActive, setDesktopActive] = useState(false);
   const [notificationStatus, setNotificationStatus] =
     useState("unsupported");
   const reminderPollInProgressRef = useRef(false);
@@ -417,6 +420,25 @@ export default function AssistantWorkspace() {
     return () => {
       window.removeEventListener("online", updateOffline);
       window.removeEventListener("offline", updateOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    let isCurrent = true;
+    const refreshDesktopStatus = () => {
+      void getDesktopStatus()
+        .then((status) => {
+          if (isCurrent) setDesktopActive(status.active);
+        })
+        .catch(() => {
+          if (isCurrent) setDesktopActive(false);
+        });
+    };
+    refreshDesktopStatus();
+    const interval = window.setInterval(refreshDesktopStatus, 2000);
+    return () => {
+      isCurrent = false;
+      window.clearInterval(interval);
     };
   }, []);
 
@@ -1046,6 +1068,22 @@ export default function AssistantWorkspace() {
           >
             Briefing
           </button>
+          {desktopActive && (
+            <button
+              className="task-panel-button danger-action"
+              type="button"
+              onClick={async () => {
+                try {
+                  await stopDesktopControl();
+                  setDesktopActive(false);
+                } catch (requestError) {
+                  setError(getErrorMessage(requestError));
+                }
+              }}
+            >
+              Stop desktop control
+            </button>
+          )}
         </header>
 
         <div aria-live="polite" className="chat-content">

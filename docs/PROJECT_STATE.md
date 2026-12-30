@@ -117,6 +117,43 @@ while backend delivery remains the authoritative idempotent claim.
 No reminders are mixed with task deadlines, and no recurring reminders,
 Redis, Celery, or cloud services are used.
 
+## Desktop interaction — Wayland milestone
+
+IRRU desktop control uses a modular backend interface. The current Linux
+GNOME/Wayland implementation uses `ydotool`/uinput and requires:
+
+- Ubuntu `ydotool` package;
+- `/dev/uinput` access (normally membership in the `input` group);
+- a running `ydotoold` daemon and accessible socket;
+- a desktop session restart/login after group changes.
+
+Desktop tools are narrowly allowlisted and bounded. No shell execution is
+used. `stop_desktop_control` and `release_all_inputs` attempt to release held
+inputs.
+
+Permission-authorized screenshots use XDG Desktop Portal Screenshot.
+Temporary copies are used for local OCR with Tesseract; portal-created source
+screenshots are removed when IRRU recognizes its generated `Pictures`
+Screenshot filename. OCR visual grounding supports locating unambiguous visible
+text and a confirmed grounded-click tool.
+
+XDG Desktop Portal RemoteDesktop session creation is not functional in the
+installed GNOME portal in this environment (`CreateSession` disconnects the
+portal request without replying). Portal-backed input is therefore not claimed
+as working; current real input remains the uinput/ydotool backend and requires
+manual session/permission verification.
+
+Manual verification is required after a login/session restart:
+
+1. Confirm `groups | grep input`.
+2. Start/enable `ydotoold` for the user session.
+3. Confirm `ydotool debug` succeeds with the daemon socket.
+4. Call `get_desktop_capabilities`.
+5. Test a relative move, bounded click/key, and stop in a safe area.
+6. Do not test typing into password fields.
+
+This pass does not claim portal capture or GNOME visual grounding works.
+
 ### Milestone 2.1 delivery reliability
 
 Notification permission is not requested repeatedly; denied/default/

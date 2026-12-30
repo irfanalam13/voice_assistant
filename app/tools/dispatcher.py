@@ -36,7 +36,7 @@ def handle_tool_request(message: str) -> dict | None:
             "result": result,
         }
 
-    except ValueError as error:
+    except (ValueError, RuntimeError) as error:
         return {
             "status": "ERROR",
             "tool_name": tool_name,

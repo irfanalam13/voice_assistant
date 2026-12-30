@@ -128,6 +128,27 @@ def build_tool_response(tool_result: dict) -> str:
             lines.append("No active dated tasks are currently recommended.")
         return "\n".join(lines)
 
+    if tool_name in {
+        "get_desktop_capabilities", "capture_screen", "locate_desktop_text",
+        "locate_and_click_desktop_text", "locate_and_move_desktop_text",
+        "describe_desktop_screen", "start_desktop_control", "move_pointer",
+        "click_pointer", "scroll_pointer", "drag_pointer", "type_text",
+        "press_key", "select_and_copy", "release_all_inputs", "stop_desktop_control",
+    }:
+        if isinstance(result, dict) and result.get("success") is False:
+            return f"Desktop action failed: {result.get('message', 'Unknown failure')}."
+        if tool_name == "capture_screen":
+            if isinstance(result, dict) and not result.get("supported"):
+                return result.get("message", "Screen capture is unsupported.")
+        if isinstance(result, dict):
+            if tool_name == "describe_desktop_screen" and result.get("text"):
+                return str(result["text"])
+            if result.get("message"):
+                return str(result["message"])
+            if result.get("input_sent"):
+                return "Desktop input sent. The result was not visually verified."
+        return "Desktop control result received."
+
     return "The tool completed successfully."
 
 

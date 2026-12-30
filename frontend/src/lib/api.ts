@@ -270,6 +270,21 @@ export function getDailyBriefing(date?: string): Promise<DailyBriefing> {
   return request(`/api/v1/planning/briefing${query}`);
 }
 
+export function getDesktopCapabilities(): Promise<Record<string, unknown>> {
+  return request("/api/v1/desktop/capabilities");
+}
+
+export function getDesktopStatus(): Promise<{
+  active: boolean;
+  stopped: boolean;
+}> {
+  return request("/api/v1/desktop/status");
+}
+
+export function stopDesktopControl(): Promise<Record<string, unknown>> {
+  return request("/api/v1/desktop/stop", { method: "POST" });
+}
+
 export function listReminders(
   status?: "pending" | "delivered" | "cancelled",
 ): Promise<AssistantReminder[]> {

@@ -85,3 +85,10 @@ def test_dispatch_search_web(monkeypatch):
 
     assert result["status"] == "SUCCESS"
     assert result["tool_name"] == "search_web"
+
+
+def test_dispatch_confirmation_runtime_error():
+    result = handle_tool_request("Click the Settings icon.")
+    assert result["status"] == "ERROR"
+    assert result["tool_name"] == "locate_and_click_desktop_text"
+    assert "confirmation" in result["error"].lower()
