@@ -110,6 +110,35 @@ def test_coordinate_click_confirmed():
     assert intent["arguments"]["confirmed"] is True
 
 
+@pytest.mark.parametrize(
+    ("message", "position"),
+    [
+        ("click center confirmed", "center"),
+        ("confirm center click", "center"),
+        ("yes, confirm the center click", "center"),
+        ("confirm top-left click", "top-left"),
+        ("yes confirm the bottom-right click", "bottom-right"),
+        ("click on the center of the screen to confirm.", "center"),
+    ],
+)
+def test_natural_position_confirmation_intents(message, position):
+    intent = detect_desktop_intent(message)
+    assert intent == {
+        "tool_name": "click_pointer",
+        "arguments": {"position": position, "confirmed": True},
+    }
+
+
+def test_click_enter_to_confirm_requests_clarification():
+    intent = detect_desktop_intent("click enter to confirm")
+    assert intent["tool_name"] == "desktop_needs_clarification"
+    assert "ambiguous" in intent["arguments"]["message"]
+
+
+def test_arbitrary_yes_does_not_confirm():
+    assert detect_desktop_intent("yes") is None
+
+
 def test_exact_whisper_hallucination_tail_does_not_break_position():
     intent = detect_desktop_intent(
         "click on the center of the screen. "

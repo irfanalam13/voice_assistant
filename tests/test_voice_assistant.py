@@ -644,6 +644,42 @@ def test_exact_whisper_hallucinated_position_voice_routes_coordinate_click(
     assert spoken == ["Desktop input sent."]
 
 
+@pytest.mark.parametrize(
+    "recognized_text",
+    [
+        "click center confirmed",
+        "confirm center click",
+        "yes, confirm the center click",
+    ],
+)
+def test_voice_position_confirmation_routes_confirmed_click_once(
+    monkeypatch,
+    recognized_text,
+):
+    from app import response_router
+
+    monkeypatch.setattr(
+        response_router,
+        "retrieve_fact",
+        lambda question: pytest.fail("Explicit command must not reach memory"),
+    )
+    calls = []
+    monkeypatch.setitem(
+        registry.TOOLS["click_pointer"],
+        "function",
+        lambda **arguments: calls.append(arguments) or {
+            "success": True,
+            "input_sent": True,
+            "message": "Desktop input sent.",
+        },
+    )
+    spoken = _stub_recorded_voice_routing(monkeypatch, recognized_text)
+    response = assistant._process_recorded_audio("audio.wav")
+    assert calls == [{"position": "center", "confirmed": True}]
+    assert response == "Desktop input sent."
+    assert spoken == ["Desktop input sent."]
+
+
 def test_recognized_voice_tool_error_is_reported(monkeypatch, capsys):
     from app import response_router
 

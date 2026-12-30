@@ -643,6 +643,61 @@ def test_mixed_position_action_never_reaches_tool_or_llm(monkeypatch):
     assert "multiple or conflicting" in result["response"]
 
 
+@pytest.mark.parametrize(
+    ("question", "position"),
+    [
+        ("click center confirmed", "center"),
+        ("confirm center click", "center"),
+        ("yes, confirm the center click", "center"),
+        ("click on the center of the screen to confirm.", "center"),
+    ],
+)
+def test_position_confirmation_routes_confirmed_click_once(
+    monkeypatch,
+    question,
+    position,
+):
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: pytest.fail("Explicit command must not reach memory"),
+    )
+    calls = []
+
+    def fake_handle(question, intent=None):
+        calls.append(intent)
+        return {
+            "status": "SUCCESS",
+            "tool_name": "click_pointer",
+            "result": {
+                "success": True,
+                "input_sent": True,
+                "message": "Desktop input sent.",
+            },
+        }
+
+    monkeypatch.setattr("app.response_router.handle_tool_request", fake_handle)
+    result = route_request(question)
+    assert result["status"] == "TOOL_EXECUTED"
+    assert calls == [{
+        "tool_name": "click_pointer",
+        "arguments": {"position": position, "confirmed": True},
+    }]
+
+
+def test_click_enter_to_confirm_never_executes(monkeypatch):
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: pytest.fail("Ambiguous command must not reach memory"),
+    )
+    monkeypatch.setattr(
+        "app.response_router.generate_response",
+        lambda *args, **kwargs: pytest.fail("Ambiguous command must not reach LLM"),
+    )
+    result = route_request("click enter to confirm")
+    assert result["status"] == "NEEDS_CLARIFICATION"
+    assert "ambiguous" in result["response"]
+
+
 def test_ambiguous_type_tap_never_reaches_tool_or_llm(monkeypatch):
     monkeypatch.setattr(
         "app.response_router.retrieve_fact",

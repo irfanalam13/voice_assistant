@@ -99,7 +99,8 @@ def _coordinate_click_intent(text: str) -> dict | None:
     if remainder_match:
         remainder = remainder_match.group(2).strip().lower()
         allowed_remainder = re.fullmatch(
-            r"(?:[,.!?]\s*)?(?:(?:please|now|confirmed)\s*)*",
+            r"(?:[,.!?]\s*)?(?:(?:please|now|confirmed|to confirm)\s*)*"
+            r"(?:[,.!?]\s*)?",
             remainder,
         )
         if allowed_remainder:
@@ -116,7 +117,9 @@ def _coordinate_click_intent(text: str) -> dict | None:
                 "tool_name": "click_pointer",
                 "arguments": {
                     "position": position,
-                    "confirmed": bool(re.search(r"\bconfirmed\b", remainder)),
+                    "confirmed": bool(
+                        re.search(r"\b(?:confirmed|confirm)\b", remainder)
+                    ),
                 },
             }
         return {
@@ -129,6 +132,36 @@ def _coordinate_click_intent(text: str) -> dict | None:
             },
         }
     return None
+
+
+def _position_confirmation_intent(text: str) -> dict | None:
+    position_pattern = (
+        r"(center|middle|top[- ]left|top[- ]right|"
+        r"bottom[- ]left|bottom[- ]right)"
+    )
+    match = re.fullmatch(
+        r"(?:yes[,!]?\s*)?"
+        r"confirm\s+(?:the\s+)?"
+        + position_pattern
+        + r"\s+click[.!?]*",
+        text.strip(),
+        re.I,
+    )
+    if match is None:
+        return None
+    location = match.group(1).lower().replace(" ", "-")
+    position = {
+        "center": "center",
+        "middle": "center",
+        "top-left": "top-left",
+        "top-right": "top-right",
+        "bottom-left": "bottom-left",
+        "bottom-right": "bottom-right",
+    }[location]
+    return {
+        "tool_name": "click_pointer",
+        "arguments": {"position": position, "confirmed": True},
+    }
 
 
 def _extract_calculation(message: str) -> str | None:
@@ -408,6 +441,10 @@ def detect_desktop_intent(message: str) -> dict | None:
             "dx": int(relative.group(1)), "dy": int(relative.group(2)),
         }}
 
+    position_confirmation = _position_confirmation_intent(text)
+    if position_confirmation is not None:
+        return position_confirmation
+
     grounded_double = re.match(r"^double[- ]click\s+(?:the\s+)?(.+?)(?:\s+confirmed)?[!.]*$", text, re.I)
     if grounded_double:
         target = re.sub(r"\s+confirmed\s*$", "", grounded_double.group(1), flags=re.I).strip()
@@ -578,6 +615,20 @@ def detect_desktop_intent(message: str) -> dict | None:
         target = re.sub(r"\s+(?:icon|confirmed)\s*$", "", grounded_click.group(1), flags=re.I).strip()
         target = re.sub(r"^the\s+", "", target, flags=re.I).strip()
         if target and target.lower() not in {"link"}:
+            if re.fullmatch(
+                r"(?:the\s+)?enter\s+to\s+confirm",
+                target,
+                re.I,
+            ):
+                return {
+                    "tool_name": "desktop_needs_clarification",
+                    "arguments": {
+                        "message": (
+                            "That transcript is ambiguous. Did you mean "
+                            "click the Enter text to confirm, or press Enter?"
+                        ),
+                    },
+                }
             if target.lower() in {
                 "center", "middle", "center of the screen",
                 "middle of the screen", "top-left corner",
