@@ -2,7 +2,10 @@
 from app.llm import generate_response
 from app.memory_retriever import retrieve_fact
 from app.tools.dispatcher import handle_tool_request
-from app.tools.intent_router import detect_incomplete_calculation
+from app.tools.intent_router import (
+    detect_incomplete_calculation,
+    detect_tool_intent,
+)
 from app.memory import DEFAULT_CONVERSATION_ID, search_conversation_pairs
 
 FACT_RESPONSE_TEMPLATES = {
@@ -235,6 +238,30 @@ def _build_desktop_capabilities_response(result) -> str:
     return "\n".join(lines)
 
 
+def _build_tool_route_result(tool_result: dict) -> dict:
+    if tool_result["status"] == "NEEDS_CLARIFICATION":
+        return {
+            "status": "NEEDS_CLARIFICATION",
+            "response": tool_result["response"],
+        }
+    if tool_result["status"] == "SUCCESS":
+        response = build_tool_response(tool_result)
+        return {
+            "status": "TOOL_EXECUTED",
+            "response": response,
+            "tool_name": tool_result["tool_name"],
+            "tool_result": tool_result["result"],
+        }
+    return {
+        "status": "TOOL_ERROR",
+        "response": (
+            "I couldn't complete that request: "
+            f"{tool_result['error']}"
+        ),
+        "tool_name": tool_result["tool_name"],
+    }
+
+
 
 def route_request(
     question: str,
@@ -246,12 +273,20 @@ def route_request(
     Route requests using memory, tools, or the LLM.
 
     Priority:
-        1. Verified personal memory
-        2. Unknown personal information
-        3. Incomplete calculation clarification
-        4. Available tools
+        1. Explicit recognized tool commands
+        2. Verified personal memory
+        3. Unknown personal information
+        4. Incomplete calculation clarification
         5. General-purpose LLM
     """
+
+    incomplete_calculation = detect_incomplete_calculation(question)
+    if incomplete_calculation is None:
+        intent = detect_tool_intent(question)
+        if intent is not None:
+            tool_result = handle_tool_request(question, intent)
+            if tool_result is not None:
+                return _build_tool_route_result(tool_result)
 
     memory_result = retrieve_fact(question)
     status = memory_result["status"]
@@ -278,39 +313,10 @@ def route_request(
     if status == "NOT_PERSONAL":
 
         # Never send an explicitly incomplete calculation to a tool or LLM.
-        clarification = detect_incomplete_calculation(question)
-
-        if clarification is not None:
+        if incomplete_calculation is not None:
             return {
                 "status": "NEEDS_CLARIFICATION",
-                "response": clarification,
-            }
-
-        tool_result = handle_tool_request(question)
-
-        if tool_result is not None:
-            if tool_result["status"] == "NEEDS_CLARIFICATION":
-                return {
-                    "status": "NEEDS_CLARIFICATION",
-                    "response": tool_result["response"],
-                }
-            if tool_result["status"] == "SUCCESS":
-                response = build_tool_response(tool_result)
-
-                return {
-                    "status": "TOOL_EXECUTED",
-                    "response": response,
-                    "tool_name": tool_result["tool_name"],
-                    "tool_result": tool_result["result"],
-                }
-
-            return {
-                "status": "TOOL_ERROR",
-                "response": (
-                    "I couldn't complete that request: "
-                    f"{tool_result['error']}"
-                ),
-                "tool_name": tool_result["tool_name"],
+                "response": incomplete_calculation,
             }
 
         # Retrieve semantically relevant historical conversations.

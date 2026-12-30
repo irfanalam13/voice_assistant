@@ -75,6 +75,14 @@ def test_grounded_double_click_and_move_target():
     assert move["arguments"]["target"] == "search box"
 
 
+def test_natural_directional_mouse_move_intent():
+    intent = detect_desktop_intent("Move the mouse 200 pixels to the right.")
+    assert intent == {
+        "tool_name": "move_pointer",
+        "arguments": {"dx": 200, "dy": 0},
+    }
+
+
 def test_select_copy_and_describe_intents():
     assert detect_desktop_intent("Select all and copy.")["tool_name"] == "select_and_copy"
     assert detect_desktop_intent(

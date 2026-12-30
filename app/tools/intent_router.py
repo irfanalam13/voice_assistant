@@ -291,6 +291,19 @@ def detect_desktop_intent(message: str) -> dict | None:
             "x": int(absolute.group(1)), "y": int(absolute.group(2)),
         }}
 
+    directional_relative = re.match(
+        r"^move(?:\s+the)?\s+(?:mouse|pointer)\s+"
+        r"(\d+)\s+pixels?\s+to\s+the\s+(left|right|up|down)\s*[!.]*$",
+        text,
+        re.I,
+    )
+    if directional_relative:
+        distance = int(directional_relative.group(1))
+        direction = directional_relative.group(2).lower()
+        dx = {"left": -distance, "right": distance}.get(direction, 0)
+        dy = {"up": -distance, "down": distance}.get(direction, 0)
+        return {"tool_name": "move_pointer", "arguments": {"dx": dx, "dy": dy}}
+
     relative = re.search(
         r"\bmove(?:\s+the)?(?:\s+mouse|\s+pointer)?\s+(?:by\s+)?([+-]?\d+)\s*,?\s*([+-]?\d+)",
         lower,

@@ -150,7 +150,7 @@ def test_calculator_request_uses_tool_not_llm(monkeypatch):
     def fake_retrieve(question):
         return {"status": "NOT_PERSONAL", "fact": None}
 
-    def fake_tool_request(question):
+    def fake_tool_request(question, intent=None):
         return {
             "status": "SUCCESS",
             "tool_name": "calculator",
@@ -185,7 +185,7 @@ def test_datetime_request_uses_tool_not_llm(monkeypatch):
     def fake_retrieve(question):
         return {"status": "NOT_PERSONAL", "fact": None}
 
-    def fake_tool_request(question):
+    def fake_tool_request(question, intent=None):
         return {
             "status": "SUCCESS",
             "tool_name": "current_datetime",
@@ -226,7 +226,7 @@ def test_general_question_falls_back_to_llm(monkeypatch):
     def fake_retrieve(question):
         return {"status": "NOT_PERSONAL", "fact": None}
 
-    def fake_tool_request(question):
+    def fake_tool_request(question, intent=None):
         return None
 
     def fake_generate_response(
@@ -351,7 +351,7 @@ def test_open_application_request_uses_tool_not_llm(monkeypatch):
 
     monkeypatch.setattr(
         "app.response_router.handle_tool_request",
-        lambda question: {
+        lambda question, intent=None: {
             "status": "SUCCESS",
             "tool_name": "open_application",
             "result": {
@@ -432,7 +432,7 @@ def test_capability_request_does_not_fall_through_to_llm(monkeypatch):
     )
     monkeypatch.setattr(
         "app.response_router.handle_tool_request",
-        lambda question: {
+        lambda question, intent=None: {
             "status": "SUCCESS",
             "tool_name": "get_desktop_capabilities",
             "result": {
@@ -449,3 +449,106 @@ def test_capability_request_does_not_fall_through_to_llm(monkeypatch):
     result = route_request("Check desktop control availability.")
     assert result["status"] == "TOOL_EXECUTED"
     assert "Desktop capability report:" in result["response"]
+
+
+@pytest.mark.parametrize(
+    ("question", "tool_name", "arguments"),
+    [
+        (
+            "Type IRRU is controlling my computer.",
+            "type_text",
+            {"text": "IRRU is controlling my computer", "confirmed": False},
+        ),
+        ("Press Enter.", "press_key", {"key": "enter"}),
+        (
+            "Move the mouse to x 400 y 300.",
+            "move_pointer",
+            {"x": 400, "y": 300},
+        ),
+        (
+            "Move the mouse 200 pixels to the right.",
+            "move_pointer",
+            {"dx": 200, "dy": 0},
+        ),
+    ],
+)
+def test_explicit_desktop_command_reaches_tool_when_memory_unknown(
+    monkeypatch,
+    question,
+    tool_name,
+    arguments,
+):
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: {"status": "UNKNOWN", "fact": None},
+    )
+    calls = []
+
+    def fake_handle(question, intent=None):
+        calls.append((question, intent))
+        return {
+            "status": "SUCCESS",
+            "tool_name": intent["tool_name"],
+            "result": {
+                "success": True,
+                "input_sent": True,
+                "message": "Desktop input sent.",
+            },
+        }
+
+    monkeypatch.setattr("app.response_router.handle_tool_request", fake_handle)
+    monkeypatch.setattr(
+        "app.response_router.generate_response",
+        lambda *args, **kwargs: pytest.fail("LLM must not handle explicit command"),
+    )
+
+    result = route_request(question)
+
+    assert result["status"] == "TOOL_EXECUTED"
+    assert result["tool_name"] == tool_name
+    assert calls == [(question, {"tool_name": tool_name, "arguments": arguments})]
+
+
+def test_recognized_tool_command_executes_exactly_once(monkeypatch):
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: pytest.fail("Memory must not be queried for explicit tool"),
+    )
+    calls = []
+
+    def fake_handle(question, intent=None):
+        calls.append((question, intent))
+        return {
+            "status": "SUCCESS",
+            "tool_name": "type_text",
+            "result": {
+                "success": True,
+                "input_sent": True,
+                "message": "Typing input sent.",
+            },
+        }
+
+    monkeypatch.setattr("app.response_router.handle_tool_request", fake_handle)
+    result = route_request("Type IRRU is controlling my computer.")
+    assert result["status"] == "TOOL_EXECUTED"
+    assert len(calls) == 1
+
+
+def test_tool_execution_failure_never_reports_success(monkeypatch):
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: {"status": "UNKNOWN", "fact": None},
+    )
+    monkeypatch.setattr(
+        "app.response_router.handle_tool_request",
+        lambda question, intent=None: {
+            "status": "ERROR",
+            "tool_name": "press_key",
+            "error": "ydotool daemon unavailable",
+        },
+    )
+    result = route_request("Press Enter.")
+    assert result["status"] == "TOOL_ERROR"
+    assert result["response"] == (
+        "I couldn't complete that request: ydotool daemon unavailable"
+    )

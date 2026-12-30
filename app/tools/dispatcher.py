@@ -2,14 +2,18 @@ from app.tools.intent_router import detect_tool_intent
 from app.tools.registry import execute_tool
 
 
-def handle_tool_request(message: str) -> dict | None:
+def handle_tool_request(
+    message: str,
+    intent: dict | None = None,
+) -> dict | None:
     """
     Detect and execute a tool request.
 
     Returns None when no tool intent is detected.
     """
 
-    intent = detect_tool_intent(message)
+    if intent is None:
+        intent = detect_tool_intent(message)
 
     if intent is None:
         return None
