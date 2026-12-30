@@ -352,7 +352,12 @@ def detect_desktop_intent(message: str) -> dict | None:
             "confirmed": bool(re.search(r"\bconfirmed\b", lower)),
         }}
 
-    tap_match = re.match(r"^tap\s+(.+)$", text, re.I)
+    tap_match = re.match(
+        r"^(?:(?:please|could you(?: please)?|can you)\s+)?"
+        r"tap\s+(.+)$",
+        text,
+        re.I,
+    )
     if tap_match:
         tapped = tap_match.group(1).strip()
         tapped = re.sub(r"[.!?]\s*$", "", tapped)
@@ -373,7 +378,39 @@ def detect_desktop_intent(message: str) -> dict | None:
                     ),
                 },
             }
-        return None
+        if tapped.lower() in {"the screen", "screen"}:
+            return {
+                "tool_name": "click_pointer",
+                "arguments": {"button": "left", "count": 1},
+            }
+        if tapped.lower().startswith("the "):
+            target = tapped[4:].strip()
+            if target:
+                return {
+                    "tool_name": "locate_and_click_desktop_text",
+                    "arguments": {
+                        "target": target,
+                        "confirmed": False,
+                    },
+                }
+        if len(tapped.split()) >= 3:
+            return {
+                "tool_name": "desktop_needs_clarification",
+                "arguments": {
+                    "message": (
+                        f'Did you mean type "{tapped}" or '
+                        "tap a screen element?"
+                    ),
+                },
+            }
+        if tapped:
+            return {
+                "tool_name": "locate_and_click_desktop_text",
+                "arguments": {
+                    "target": tapped,
+                    "confirmed": False,
+                },
+            }
 
     type_match = re.match(
         r"^(?:(?:please|could you(?: please)?|can you)\s+)?"

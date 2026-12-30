@@ -572,3 +572,62 @@ def test_ambiguous_irru_asr_substitution_does_not_execute(monkeypatch):
     )
     assert result["status"] == "NEEDS_CLARIFICATION"
     assert result["response"] == "Please repeat the command."
+
+
+def test_ambiguous_type_tap_never_reaches_tool_or_llm(monkeypatch):
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: pytest.fail("Ambiguous command must not reach memory"),
+    )
+    monkeypatch.setattr(
+        "app.response_router.handle_tool_request",
+        lambda question, intent=None: {
+            "status": "NEEDS_CLARIFICATION",
+            "tool_name": "desktop_needs_clarification",
+            "response": (
+                'Did you mean type "hello one two three" or '
+                "tap a screen element?"
+            ),
+        },
+    )
+    monkeypatch.setattr(
+        "app.response_router.generate_response",
+        lambda *args, **kwargs: pytest.fail("Ambiguous command must not reach LLM"),
+    )
+    result = route_request("please tap hello one two three")
+    assert result["status"] == "NEEDS_CLARIFICATION"
+    assert result["response"] == (
+        'Did you mean type "hello one two three" or '
+        "tap a screen element?"
+    )
+
+
+def test_explicit_please_type_executes_type_tool(monkeypatch):
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: {"status": "UNKNOWN", "fact": None},
+    )
+    calls = []
+
+    def fake_handle(question, intent=None):
+        calls.append(intent)
+        return {
+            "status": "SUCCESS",
+            "tool_name": "type_text",
+            "result": {
+                "success": True,
+                "input_sent": True,
+                "message": "Typing input sent.",
+            },
+        }
+
+    monkeypatch.setattr("app.response_router.handle_tool_request", fake_handle)
+    result = route_request("Please type hello one two three.")
+    assert result["status"] == "TOOL_EXECUTED"
+    assert calls == [{
+        "tool_name": "type_text",
+        "arguments": {
+            "text": "hello one two three",
+            "confirmed": False,
+        },
+    }]

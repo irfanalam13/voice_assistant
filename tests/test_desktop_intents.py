@@ -143,6 +143,43 @@ def test_ambiguous_irru_asr_substitution_requests_clarification(message):
     assert "couldn't confidently recognize" in intent["arguments"]["message"]
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "please tap hello one two three",
+        "Tap hello one two three.",
+        "Could you please tap hello one two three?",
+    ],
+)
+def test_ambiguous_type_tap_asr_requests_clarification(message):
+    intent = detect_desktop_intent(message)
+    assert intent == {
+        "tool_name": "desktop_needs_clarification",
+        "arguments": {
+            "message": (
+                'Did you mean type "hello one two three" or '
+                "tap a screen element?"
+            ),
+        },
+    }
+
+
+def test_explicit_tap_screen_retains_click_behavior():
+    intent = detect_desktop_intent("Tap the screen.")
+    assert intent == {
+        "tool_name": "click_pointer",
+        "arguments": {"button": "left", "count": 1},
+    }
+
+
+def test_explicit_tap_clear_target_uses_grounded_click():
+    intent = detect_desktop_intent("Tap the button.")
+    assert intent == {
+        "tool_name": "locate_and_click_desktop_text",
+        "arguments": {"target": "button", "confirmed": False},
+    }
+
+
 def test_select_copy_and_describe_intents():
     assert detect_desktop_intent("Select all and copy.")["tool_name"] == "select_and_copy"
     assert detect_desktop_intent(

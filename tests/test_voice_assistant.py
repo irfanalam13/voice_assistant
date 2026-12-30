@@ -580,6 +580,38 @@ def test_ambiguous_voice_irru_substitution_requests_clarification(
     assert spoken == [response]
 
 
+def test_ambiguous_type_tap_voice_requests_clarification(monkeypatch):
+    from app import response_router
+
+    monkeypatch.setattr(
+        response_router,
+        "retrieve_fact",
+        lambda question: pytest.fail("Ambiguous command must not reach memory"),
+    )
+    calls = []
+    monkeypatch.setitem(
+        registry.TOOLS["type_text"],
+        "function",
+        lambda **arguments: calls.append(arguments),
+    )
+    monkeypatch.setitem(
+        registry.TOOLS["click_pointer"],
+        "function",
+        lambda **arguments: calls.append(arguments),
+    )
+    spoken = _stub_recorded_voice_routing(
+        monkeypatch,
+        "please tap hello one two three",
+    )
+    response = assistant._process_recorded_audio("audio.wav")
+    assert calls == []
+    assert response == (
+        'Did you mean type "hello one two three" or '
+        "tap a screen element?"
+    )
+    assert spoken == [response]
+
+
 def test_recognized_voice_tool_error_is_reported(monkeypatch, capsys):
     from app import response_router
 
