@@ -1,5 +1,7 @@
 from app import assistant
 from app.memory import DEFAULT_CONVERSATION_ID
+from app.response_router import route_request
+from app.tools import registry
 from types import SimpleNamespace
 
 import pytest
@@ -463,6 +465,162 @@ def test_recorded_audio_pipeline_uses_active_conversation(monkeypatch):
         ("assistant", "Session reply", 7),
     ]
     assert route_calls == [("Hello in session", 7)]
+
+
+def _stub_recorded_voice_routing(monkeypatch, recognized_text):
+    monkeypatch.setattr(
+        assistant,
+        "transcribe_audio",
+        lambda path: recognized_text,
+    )
+    monkeypatch.setattr(
+        assistant,
+        "get_recent_messages",
+        lambda limit, conversation_id: [],
+    )
+    monkeypatch.setattr(
+        assistant,
+        "save_message",
+        lambda role, content, conversation_id: (
+            100 if role == "user" else 101
+        ),
+    )
+    monkeypatch.setattr(assistant, "extract_facts", lambda text: [])
+    monkeypatch.setattr(
+        assistant,
+        "get_total_messages",
+        lambda conversation_id: 2,
+    )
+    spoken = []
+    monkeypatch.setattr(
+        assistant,
+        "_speak_response",
+        lambda response: spoken.append(response),
+    )
+    monkeypatch.setattr(assistant, "route_request", route_request)
+    return spoken
+
+
+@pytest.mark.parametrize(
+    ("recognized_text", "tool_name", "expected_arguments"),
+    [
+        (
+            "Type IRRU voice test 123.",
+            "type_text",
+            {"text": "IRRU voice test 123", "confirmed": False},
+        ),
+        (
+            "Press Enter.",
+            "press_key",
+            {"key": "enter"},
+        ),
+    ],
+)
+def test_recognized_voice_desktop_command_reaches_tool_once(
+    monkeypatch,
+    recognized_text,
+    tool_name,
+    expected_arguments,
+):
+    from app import response_router
+
+    monkeypatch.setattr(
+        response_router,
+        "retrieve_fact",
+        lambda question: {"status": "UNKNOWN", "fact": None},
+    )
+    calls = []
+
+    def fake_tool(**arguments):
+        calls.append(arguments)
+        return {
+            "success": True,
+            "input_sent": True,
+            "message": "Desktop input sent.",
+        }
+
+    monkeypatch.setitem(registry.TOOLS[tool_name], "function", fake_tool)
+    spoken = _stub_recorded_voice_routing(monkeypatch, recognized_text)
+
+    response = assistant._process_recorded_audio("audio.wav")
+
+    assert calls == [expected_arguments]
+    assert response == "Desktop input sent."
+    assert spoken == ["Desktop input sent."]
+
+
+def test_recognized_voice_tool_error_is_reported(monkeypatch, capsys):
+    from app import response_router
+
+    monkeypatch.setattr(
+        response_router,
+        "retrieve_fact",
+        lambda question: {"status": "UNKNOWN", "fact": None},
+    )
+    calls = []
+
+    def failing_tool(**arguments):
+        calls.append(arguments)
+        raise RuntimeError("ydotool daemon unavailable")
+
+    monkeypatch.setitem(registry.TOOLS["press_key"], "function", failing_tool)
+    spoken = _stub_recorded_voice_routing(monkeypatch, "Press Enter.")
+
+    response = assistant._process_recorded_audio("audio.wav")
+
+    assert calls == [{"key": "enter"}]
+    assert response == (
+        "I couldn't complete that request: ydotool daemon unavailable"
+    )
+    assert spoken == [response]
+    assert "Tool execution failed: press_key" in capsys.readouterr().out
+
+
+def test_ordinary_recognized_speech_uses_conversation_pipeline(monkeypatch):
+    from app import response_router
+
+    monkeypatch.setattr(
+        response_router,
+        "retrieve_fact",
+        lambda question: {"status": "NOT_PERSONAL", "fact": None},
+    )
+    monkeypatch.setattr(
+        response_router,
+        "generate_response",
+        lambda *args, **kwargs: "Conversational reply",
+    )
+    spoken = _stub_recorded_voice_routing(
+        monkeypatch,
+        "Tell me about FastAPI.",
+    )
+
+    response = assistant._process_recorded_audio("audio.wav")
+
+    assert response == "Conversational reply"
+    assert spoken == ["Conversational reply"]
+
+
+def test_voice_clarification_status_is_not_unexpected(monkeypatch, capsys):
+    from app import response_router
+
+    monkeypatch.setattr(
+        response_router,
+        "retrieve_fact",
+        lambda question: {"status": "NOT_PERSONAL", "fact": None},
+    )
+    spoken = _stub_recorded_voice_routing(
+        monkeypatch,
+        "Calculate 125 multiplied by",
+    )
+
+    response = assistant._process_recorded_audio("audio.wav")
+
+    assert response == (
+        "Your calculation is incomplete. "
+        "What number should I multiply 125 by?"
+    )
+    assert spoken == [response]
+    assert "Clarification needed." in capsys.readouterr().out
 
 
 def test_empty_transcription_does_not_save_empty_messages(monkeypatch):

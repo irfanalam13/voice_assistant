@@ -304,6 +304,9 @@ def _process_recorded_audio(
     elif status == "TOOL_ERROR":
         print(f"Tool execution failed: {routing_result['tool_name']}")
 
+    elif status == "NEEDS_CLARIFICATION":
+        print("Clarification needed.")
+
     elif status == "NOT_PERSONAL":
         print("General question detected. Using Ollama...")
 
