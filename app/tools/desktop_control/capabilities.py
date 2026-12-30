@@ -1,9 +1,74 @@
 import os
 import platform
 import shutil
-import socket as unix_socket
 import importlib.util
+import subprocess
 from pathlib import Path
+
+
+def _check_ydotool_daemon(executable: str | None, socket_path: str) -> dict:
+    if executable is None:
+        return {
+            "reachable": False,
+            "exit_code": None,
+            "error": "ydotool executable is unavailable.",
+            "status": "executable_missing",
+        }
+    if not Path(socket_path).exists():
+        return {
+            "reachable": False,
+            "exit_code": None,
+            "error": "ydotool daemon socket is missing.",
+            "status": "socket_missing",
+        }
+
+    env = os.environ.copy()
+    env["YDOTOOL_SOCKET"] = socket_path
+    try:
+        completed = subprocess.run(
+            [executable, "key", "0:0"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        return {
+            "reachable": False,
+            "exit_code": None,
+            "error": str(error),
+            "status": "timeout",
+        }
+    except PermissionError as error:
+        return {
+            "reachable": False,
+            "exit_code": None,
+            "error": str(error),
+            "status": "permission_error",
+        }
+    except OSError as error:
+        return {
+            "reachable": False,
+            "exit_code": None,
+            "error": str(error),
+            "status": "subprocess_error",
+        }
+
+    stderr = completed.stderr.strip()
+    if completed.returncode == 0:
+        return {
+            "reachable": True,
+            "exit_code": completed.returncode,
+            "error": stderr,
+            "status": "reachable",
+        }
+    return {
+        "reachable": False,
+        "exit_code": completed.returncode,
+        "error": stderr or "ydotool daemon health check failed.",
+        "status": "command_failed",
+    }
 
 
 def detect_desktop_capabilities() -> dict:
@@ -16,26 +81,13 @@ def detect_desktop_capabilities() -> dict:
         f"/run/user/{os.getuid()}/.ydotool_socket",
         "/tmp/.ydotool_socket",
     ]
-    configured_socket = os.getenv("YDOTOOL_SOCKET")
     socket_path = next(
         (candidate for candidate in candidates if candidate and Path(candidate).exists()),
         configured_socket or f"/run/user/{os.getuid()}/.ydotool_socket",
     )
     socket_exists = Path(socket_path).exists()
-    daemon_reachable = False
-    if socket_exists:
-        try:
-            probe = unix_socket.socket(unix_socket.AF_UNIX, unix_socket.SOCK_STREAM)
-            probe.settimeout(0.15)
-            probe.connect(socket_path)
-            daemon_reachable = True
-        except OSError:
-            daemon_reachable = False
-        finally:
-            try:
-                probe.close()
-            except UnboundLocalError:
-                pass
+    daemon_health = _check_ydotool_daemon(ydotool, socket_path)
+    daemon_reachable = daemon_health["reachable"]
     uinput_exists = Path("/dev/uinput").exists()
     uinput_access = uinput_exists and os.access("/dev/uinput", os.R_OK | os.W_OK)
     if not uinput_exists:
@@ -70,6 +122,9 @@ def detect_desktop_capabilities() -> dict:
         "daemon_socket": socket_path,
         "daemon_socket_exists": socket_exists,
         "daemon_reachable": daemon_reachable,
+        "daemon_health_status": daemon_health["status"],
+        "daemon_health_exit_code": daemon_health["exit_code"],
+        "daemon_health_error": daemon_health["error"],
         "uinput": uinput_exists,
         "uinput_exists": uinput_exists,
         "uinput_access": uinput_access,

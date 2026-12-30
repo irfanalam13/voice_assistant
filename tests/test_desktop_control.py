@@ -1,4 +1,5 @@
 import pytest
+import subprocess
 
 from app.tools.desktop_control.controller import DesktopController
 from app.tools.desktop_control.safety import (
@@ -145,12 +146,11 @@ def test_capabilities_missing_ydotool(monkeypatch):
     })
     monkeypatch.setattr(capabilities.os, "access", lambda *args: True)
 
-    class Reachable:
-        def settimeout(self, timeout): pass
-        def connect(self, path): pass
-        def close(self): pass
-
-    monkeypatch.setattr(capabilities.unix_socket, "socket", lambda *args: Reachable())
+    monkeypatch.setattr(
+        capabilities.subprocess,
+        "run",
+        lambda *args, **kwargs: pytest.fail("subprocess must not run"),
+    )
     result = capabilities.detect_desktop_capabilities()
     assert result["ydotool_installed"] is False
     assert result["input_backend_ready"] is False
@@ -177,12 +177,15 @@ def test_capabilities_unreachable_socket(monkeypatch):
     })
     monkeypatch.setattr(capabilities.os, "access", lambda *args: True)
 
-    class Unreachable:
-        def settimeout(self, timeout): pass
-        def connect(self, path): raise OSError("unreachable")
-        def close(self): pass
+    class Failed:
+        returncode = 1
+        stderr = "daemon unavailable"
 
-    monkeypatch.setattr(capabilities.unix_socket, "socket", lambda *args: Unreachable())
+    monkeypatch.setattr(
+        capabilities.subprocess,
+        "run",
+        lambda *args, **kwargs: Failed(),
+    )
     result = capabilities.detect_desktop_capabilities()
     assert result["daemon_socket_exists"] is True
     assert result["daemon_reachable"] is False
@@ -197,17 +200,106 @@ def test_uinput_exists_does_not_verify_injection(monkeypatch):
     })
     monkeypatch.setattr(capabilities.os, "access", lambda *args: True)
 
-    class Reachable:
-        def settimeout(self, timeout): pass
-        def connect(self, path): pass
-        def close(self): pass
+    class Success:
+        returncode = 0
+        stderr = ""
 
-    monkeypatch.setattr(capabilities.unix_socket, "socket", lambda *args: Reachable())
+    monkeypatch.setattr(
+        capabilities.subprocess,
+        "run",
+        lambda *args, **kwargs: Success(),
+    )
     result = capabilities.detect_desktop_capabilities()
     assert result["uinput_exists"] is True
     assert result["input_backend_ready"] is True
     assert result["input_injection_verified"] is False
     assert result["input_verification_status"] == "not_verified"
+
+
+def test_successful_ydotool_noop_sets_daemon_reachable(monkeypatch):
+    _capability_env(monkeypatch)
+    monkeypatch.setattr(capabilities.shutil, "which", lambda name: "/usr/bin/ydotool")
+    monkeypatch.setattr(capabilities.Path, "exists", lambda self: str(self) in {
+        "/tmp/test-ydotool", "/dev/uinput",
+    })
+    monkeypatch.setattr(capabilities.os, "access", lambda *args: True)
+    calls = []
+
+    class Success:
+        returncode = 0
+        stderr = ""
+
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs))
+        return Success()
+
+    monkeypatch.setattr(capabilities.subprocess, "run", fake_run)
+    result = capabilities.detect_desktop_capabilities()
+    assert result["daemon_reachable"] is True
+    assert result["input_backend_ready"] is True
+    assert result["input_injection_verified"] is False
+    assert calls[0][0] == ["/usr/bin/ydotool", "key", "0:0"]
+    assert calls[0][1]["env"]["YDOTOOL_SOCKET"] == "/tmp/test-ydotool"
+    assert calls[0][1]["timeout"] == 2
+    assert calls[0][1]["check"] is False
+    assert "shell" not in calls[0][1]
+
+
+def test_ydotool_nonzero_exit_sets_daemon_unreachable(monkeypatch):
+    _capability_env(monkeypatch)
+    monkeypatch.setattr(capabilities.shutil, "which", lambda name: "/usr/bin/ydotool")
+    monkeypatch.setattr(capabilities.Path, "exists", lambda self: str(self) in {
+        "/tmp/test-ydotool", "/dev/uinput",
+    })
+    monkeypatch.setattr(capabilities.os, "access", lambda *args: True)
+
+    class Failed:
+        returncode = 2
+        stderr = "permission denied"
+
+    monkeypatch.setattr(
+        capabilities.subprocess,
+        "run",
+        lambda *args, **kwargs: Failed(),
+    )
+    result = capabilities.detect_desktop_capabilities()
+    assert result["daemon_reachable"] is False
+    assert result["daemon_health_exit_code"] == 2
+    assert result["daemon_health_error"] == "permission denied"
+    assert result["daemon_health_status"] == "command_failed"
+
+
+def test_ydotool_timeout_sets_daemon_unreachable(monkeypatch):
+    _capability_env(monkeypatch)
+    monkeypatch.setattr(capabilities.shutil, "which", lambda name: "/usr/bin/ydotool")
+    monkeypatch.setattr(capabilities.Path, "exists", lambda self: str(self) in {
+        "/tmp/test-ydotool", "/dev/uinput",
+    })
+    monkeypatch.setattr(capabilities.os, "access", lambda *args: True)
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(["ydotool", "key", "0:0"], 2)
+
+    monkeypatch.setattr(capabilities.subprocess, "run", timeout)
+    result = capabilities.detect_desktop_capabilities()
+    assert result["daemon_reachable"] is False
+    assert result["daemon_health_status"] == "timeout"
+
+
+def test_socket_missing_does_not_run_ydotool(monkeypatch):
+    _capability_env(monkeypatch)
+    monkeypatch.setattr(capabilities.shutil, "which", lambda name: "/usr/bin/ydotool")
+    monkeypatch.setattr(capabilities.Path, "exists", lambda self: str(self) == "/dev/uinput")
+    monkeypatch.setattr(capabilities.os, "access", lambda *args: True)
+    monkeypatch.setattr(
+        capabilities.subprocess,
+        "run",
+        lambda *args, **kwargs: pytest.fail("subprocess must not run"),
+    )
+    result = capabilities.detect_desktop_capabilities()
+    assert result["daemon_socket_exists"] is False
+    assert result["daemon_reachable"] is False
+    assert result["daemon_health_status"] == "socket_missing"
 
 
 def test_tesseract_and_screenshot_permission_are_independent(monkeypatch):
