@@ -1,5 +1,6 @@
 import pytest
 import subprocess
+from types import SimpleNamespace
 
 from app.tools.desktop_control.controller import DesktopController
 from app.tools.desktop_control.safety import (
@@ -11,6 +12,7 @@ from app.tools.desktop_control.safety import (
 )
 from app.tools.desktop_control import capabilities
 from app.tools.desktop_control.wayland_backend import YdotoolWaylandBackend
+from app.tools.desktop_control import tools
 
 
 class FakeBackend:
@@ -63,6 +65,62 @@ def test_controller_valid_actions():
     assert controller.click("left", 2).input_sent
     assert controller.type_text("hello", confirmed=True).input_sent
     assert backend.calls
+
+
+def test_coordinate_click_requires_confirmation(monkeypatch):
+    monkeypatch.setattr(
+        tools,
+        "capture_screen",
+        lambda: pytest.fail("Capture must not occur before confirmation"),
+    )
+    with pytest.raises(RuntimeError, match="explicit confirmation"):
+        tools.click_pointer(position="center")
+
+
+def test_coordinate_click_maps_center_from_screen_dimensions(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        tools,
+        "capture_screen",
+        lambda: {
+            "success": True,
+            "width": 1920,
+            "height": 1080,
+        },
+    )
+    monkeypatch.setattr(
+        tools.desktop_controller,
+        "move_absolute",
+        lambda x, y: calls.append(("move", x, y)),
+    )
+    monkeypatch.setattr(
+        tools.desktop_controller,
+        "click",
+        lambda button, count, confirmed: (
+            calls.append(("click", button, count, confirmed))
+            or SimpleNamespace(success=True, input_sent=True)
+        ),
+    )
+    monkeypatch.setattr(
+        tools,
+        "execute_verified",
+        lambda tool_name, action_fn, **kwargs: action_fn(),
+    )
+    tools.click_pointer(position="center", confirmed=True)
+    assert calls == [
+        ("move", 960, 540),
+        ("click", "left", 1, True),
+    ]
+
+
+def test_coordinate_click_missing_dimensions_returns_clear_error(monkeypatch):
+    monkeypatch.setattr(
+        tools,
+        "capture_screen",
+        lambda: {"success": False, "message": "Portal denied"},
+    )
+    with pytest.raises(RuntimeError, match="Portal denied"):
+        tools.click_pointer(position="center", confirmed=True)
 
 
 @pytest.mark.parametrize("value", [-1, 10001, "400", True])

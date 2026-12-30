@@ -133,3 +133,25 @@ def test_dispatch_keyboard_error_has_structured_execution(monkeypatch):
     assert result["execution"]["success"] is False
     assert result["execution"]["input_visually_verified"] is False
     assert result["execution"]["backend_command_result"]["status"] == "failed"
+
+
+def test_dispatch_coordinate_click_reaches_registered_tool(monkeypatch):
+    from app.tools import registry
+
+    calls = []
+    monkeypatch.setitem(
+        registry.TOOLS["click_pointer"],
+        "function",
+        lambda **arguments: calls.append(arguments) or {
+            "success": True,
+            "input_sent": True,
+        },
+    )
+    result = handle_tool_request(
+        "Click at the top-left corner confirmed."
+    )
+    assert result["status"] == "SUCCESS"
+    assert calls == [{
+        "position": "top-left",
+        "confirmed": True,
+    }]

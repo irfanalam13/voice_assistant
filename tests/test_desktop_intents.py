@@ -84,6 +84,62 @@ def test_natural_directional_mouse_move_intent():
 
 
 @pytest.mark.parametrize(
+    ("message", "position"),
+    [
+        ("Click the center of the screen.", "center"),
+        ("Click on the center of the screen.", "center"),
+        ("Click in the middle of the screen.", "center"),
+        ("Click at the top-left corner.", "top-left"),
+        ("Click at the bottom-right corner.", "bottom-right"),
+    ],
+)
+def test_coordinate_click_intents(message, position):
+    intent = detect_desktop_intent(message)
+    assert intent == {
+        "tool_name": "click_pointer",
+        "arguments": {"position": position, "confirmed": False},
+    }
+
+
+def test_coordinate_click_confirmed():
+    intent = detect_desktop_intent(
+        "Click at the top-left corner confirmed."
+    )
+    assert intent["arguments"]["confirmed"] is True
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Click the Login button.",
+        "Click the Submit text.",
+    ],
+)
+def test_ocr_click_targets_remain_grounded(message):
+    intent = detect_desktop_intent(message)
+    assert intent["tool_name"] == "locate_and_click_desktop_text"
+    assert intent["arguments"]["target"] in {
+        "Login button",
+        "Submit text",
+    }
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Click the center of the screen.",
+        "Click in the middle of the screen.",
+        "Click at the top-left corner.",
+        "Click at the bottom-right corner.",
+    ],
+)
+def test_positional_clicks_are_not_ocr_targets(message):
+    intent = detect_desktop_intent(message)
+    assert intent["tool_name"] == "click_pointer"
+    assert intent["arguments"]["position"]
+
+
+@pytest.mark.parametrize(
     ("message", "payload"),
     [
         ("Type IRRU voice test 123.", "IRRU voice test 123"),

@@ -90,7 +90,49 @@ def move_pointer(x: int | None = None, y: int | None = None, dx: int | None = No
     return vars(result)
 
 
-def click_pointer(button: str = "left", count: int = 1, confirmed: bool = False) -> dict:
+def click_pointer(
+    button: str = "left",
+    count: int = 1,
+    confirmed: bool = False,
+    position: str | None = None,
+) -> dict:
+    if position is not None:
+        if not confirmed:
+            raise RuntimeError(
+                "Screen-coordinate clicking requires explicit confirmation."
+            )
+        dimensions = capture_screen()
+        if not dimensions.get("success"):
+            raise RuntimeError(
+                dimensions.get(
+                    "message",
+                    "Screen dimensions are unavailable.",
+                )
+            )
+        width = dimensions.get("width")
+        height = dimensions.get("height")
+        if not isinstance(width, int) or not isinstance(height, int):
+            raise RuntimeError("Screen dimensions are unavailable.")
+        if position == "center":
+            x, y = width // 2, height // 2
+        elif position == "top-left":
+            x, y = 0, 0
+        elif position == "bottom-right":
+            x, y = width - 1, height - 1
+        else:
+            raise ValueError(f"Unsupported screen position: {position}")
+        cleanup_dir = dimensions.get("cleanup_dir")
+        if isinstance(cleanup_dir, str):
+            import shutil
+            shutil.rmtree(cleanup_dir, ignore_errors=True)
+        result = execute_verified(
+            "click_pointer",
+            lambda: (
+                desktop_controller.move_absolute(x, y),
+                desktop_controller.click(button, count, confirmed),
+            )[1],
+        )
+        return vars(result)
     result = execute_verified(
         "click_pointer",
         lambda: desktop_controller.click(button, count, confirmed),

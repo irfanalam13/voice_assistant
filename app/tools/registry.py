@@ -90,7 +90,7 @@ TOOLS = {
         "description": "Send a bounded pointer click.",
         "function": click_pointer,
         "required_arguments": set(),
-        "optional_arguments": {"button", "count", "confirmed"},
+        "optional_arguments": {"button", "count", "confirmed", "position"},
     },
     "scroll_pointer": {
         "description": "Send bounded scroll input.",

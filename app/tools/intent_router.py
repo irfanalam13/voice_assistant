@@ -334,6 +334,31 @@ def detect_desktop_intent(message: str) -> dict | None:
     if re.fullmatch(r"(?:click|left[- ]click)\s*[!.]*", lower):
         return {"tool_name": "click_pointer", "arguments": {"button": "left", "count": 1}}
 
+    coordinate_click = re.match(
+        r"^click\s+(?:on\s+|at\s+|in\s+)?"
+        r"(?:the\s+)?"
+        r"(center|middle|top[- ]left|bottom[- ]right)"
+        r"(?:\s+of\s+(?:the\s+)?screen|\s+corner)?"
+        r"(?:\s+confirmed)?[!.]*$",
+        text,
+        re.I,
+    )
+    if coordinate_click:
+        location = coordinate_click.group(1).lower().replace(" ", "-")
+        position = {
+            "center": "center",
+            "middle": "center",
+            "top-left": "top-left",
+            "bottom-right": "bottom-right",
+        }[location]
+        return {
+            "tool_name": "click_pointer",
+            "arguments": {
+                "position": position,
+                "confirmed": bool(re.search(r"\bconfirmed\b", lower)),
+            },
+        }
+
     scroll = re.search(r"\bscroll\s+(up|down)(?:\s+(?:by\s+)?(\d+)\s*(?:steps?)?)?", lower)
     if scroll:
         steps = int(scroll.group(2) or 3)
@@ -479,6 +504,12 @@ def detect_desktop_intent(message: str) -> dict | None:
         target = re.sub(r"\s+(?:icon|confirmed)\s*$", "", grounded_click.group(1), flags=re.I).strip()
         target = re.sub(r"^the\s+", "", target, flags=re.I).strip()
         if target and target.lower() not in {"link"}:
+            if target.lower() in {
+                "center", "middle", "center of the screen",
+                "middle of the screen", "top-left corner",
+                "bottom-right corner",
+            }:
+                return None
             return {
                 "tool_name": "locate_and_click_desktop_text",
                 "arguments": {
