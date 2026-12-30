@@ -77,6 +77,10 @@ def test_transcription_uses_configured_quality_settings(tmp_path, monkeypatch):
     assert captured["beam_size"] == 1
     assert captured["vad_filter"] is True
     assert captured["condition_on_previous_text"] is False
+    assert captured["initial_prompt"] == (
+        speech_to_text.DOMAIN_INITIAL_PROMPT
+    )
+    assert captured["hotwords"] == speech_to_text.DOMAIN_HOTWORDS
     assert captured["language"] == "en"
 
 

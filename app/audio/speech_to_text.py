@@ -9,6 +9,17 @@ from faster_whisper import WhisperModel
 from app.performance import measure_stage
 
 
+DOMAIN_INITIAL_PROMPT = (
+    "IRRU voice assistant desktop control. "
+    "IRRU, desktop control, mouse, keyboard, type text, press Enter, "
+    "click, scroll, drag."
+)
+DOMAIN_HOTWORDS = (
+    "IRRU desktop control mouse keyboard type text press Enter "
+    "click scroll drag"
+)
+
+
 def _positive_int(
     environ: Mapping[str, str],
     name: str,
@@ -145,7 +156,8 @@ def transcribe_audio(audio_path: str | Path) -> str:
             str(path),
             language=LANGUAGE,
             beam_size=BEAM_SIZE,
-            initial_prompt=None,
+            initial_prompt=DOMAIN_INITIAL_PROMPT,
+            hotwords=DOMAIN_HOTWORDS,
             vad_filter=VAD_FILTER,
             condition_on_previous_text=False,
         )

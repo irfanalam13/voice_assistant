@@ -352,12 +352,57 @@ def detect_desktop_intent(message: str) -> dict | None:
             "confirmed": bool(re.search(r"\bconfirmed\b", lower)),
         }}
 
-    type_match = re.match(r"^type\s+(.+)$", text, re.I)
+    tap_match = re.match(r"^tap\s+(.+)$", text, re.I)
+    if tap_match:
+        tapped = tap_match.group(1).strip()
+        tapped = re.sub(r"[.!?]\s*$", "", tapped)
+        likely_irru_substitution = re.match(
+            r"^(?:ero(?:\s+vice)?|irrow(?:\s+wise|\s+wize)?"
+            r"|irru\s+vice)(?:\s+|$)",
+            tapped,
+            re.I,
+        )
+        if likely_irru_substitution:
+            return {
+                "tool_name": "desktop_needs_clarification",
+                "arguments": {
+                    "message": (
+                        "I couldn't confidently recognize the IRRU name "
+                        "in that typing command. Please repeat the command "
+                        "with the intended text."
+                    ),
+                },
+            }
+        return None
+
+    type_match = re.match(
+        r"^(?:(?:please|could you(?: please)?|can you)\s+)?"
+        r"type\s+(.+)$",
+        text,
+        re.I,
+    )
     if type_match:
         typed = type_match.group(1).strip()
         typed = re.sub(r"[.!?]\s*$", "", typed)
         confirmed = bool(re.search(r"\bconfirmed\s*$", typed, re.I))
         typed = re.sub(r"\s+confirmed\s*$", "", typed, flags=re.I).strip()
+        likely_irru_substitution = re.match(
+            r"^(?:ero(?:\s+vice)?|irrow(?:\s+wise|\s+wize)?"
+            r"|irru\s+vice)(?:\s+|$)",
+            typed,
+            re.I,
+        )
+        if likely_irru_substitution:
+            return {
+                "tool_name": "desktop_needs_clarification",
+                "arguments": {
+                    "message": (
+                        "I couldn't confidently recognize the IRRU name "
+                        "in that typing command. Please repeat the command "
+                        "with the intended text."
+                    ),
+                },
+            }
         return {
             "tool_name": "type_text",
             "arguments": {"text": typed, "confirmed": confirmed},
@@ -366,7 +411,13 @@ def detect_desktop_intent(message: str) -> dict | None:
     if re.search(r"\bselect\s+all\s+(?:and\s+)?copy\b", lower):
         return {"tool_name": "select_and_copy", "arguments": {}}
 
-    press_match = re.match(r"^press\s+(enter|escape|tab|backspace|delete|arrow\s+(?:left|right|up|down))\s*[!.]*$", text, re.I)
+    press_match = re.match(
+        r"^(?:(?:please|could you(?: please)?|can you)\s+)?"
+        r"press\s+(enter|escape|tab|backspace|delete|"
+        r"arrow\s+(?:left|right|up|down))\s*[!.?]*$",
+        text,
+        re.I,
+    )
     if press_match:
         key = press_match.group(1).lower().replace("arrow ", "arrow")
         return {"tool_name": "press_key", "arguments": {"key": key}}

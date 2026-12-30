@@ -549,6 +549,37 @@ def test_recognized_voice_desktop_command_reaches_tool_once(
     assert spoken == ["Desktop input sent."]
 
 
+@pytest.mark.parametrize(
+    "recognized_text",
+    [
+        "Could you please type ERO VICE test 1 to 3?",
+        "TAP IRROW WISE TEST 1-2-3 Thanks for watching!",
+    ],
+)
+def test_ambiguous_voice_irru_substitution_requests_clarification(
+    monkeypatch,
+    recognized_text,
+):
+    from app import response_router
+
+    monkeypatch.setattr(
+        response_router,
+        "retrieve_fact",
+        lambda question: {"status": "UNKNOWN", "fact": None},
+    )
+    calls = []
+    monkeypatch.setitem(
+        registry.TOOLS["type_text"],
+        "function",
+        lambda **arguments: calls.append(arguments),
+    )
+    spoken = _stub_recorded_voice_routing(monkeypatch, recognized_text)
+    response = assistant._process_recorded_audio("audio.wav")
+    assert calls == []
+    assert "couldn't confidently recognize" in response
+    assert spoken == [response]
+
+
 def test_recognized_voice_tool_error_is_reported(monkeypatch, capsys):
     from app import response_router
 

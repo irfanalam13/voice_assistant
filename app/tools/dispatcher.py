@@ -25,6 +25,7 @@ def handle_tool_request(
     if tool_name in {
         "task_needs_clarification",
         "reminder_needs_clarification",
+        "desktop_needs_clarification",
     }:
         return {
             "status": "NEEDS_CLARIFICATION",

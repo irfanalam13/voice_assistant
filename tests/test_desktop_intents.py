@@ -83,6 +83,66 @@ def test_natural_directional_mouse_move_intent():
     }
 
 
+@pytest.mark.parametrize(
+    ("message", "payload"),
+    [
+        ("Type IRRU voice test 123.", "IRRU voice test 123"),
+        ("Please type IRRU voice test 123.", "IRRU voice test 123"),
+        (
+            "Could you please type IRRU voice test 123?",
+            "IRRU voice test 123",
+        ),
+        ("Can you type hello world?", "hello world"),
+    ],
+)
+def test_natural_polite_type_commands(message, payload):
+    intent = detect_desktop_intent(message)
+    assert intent["tool_name"] == "type_text"
+    assert intent["arguments"]["text"] == payload
+    assert intent["arguments"]["confirmed"] is False
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Please press Enter.",
+        "Could you please press Enter?",
+        "Can you press Enter?",
+    ],
+)
+def test_natural_polite_press_commands(message):
+    intent = detect_desktop_intent(message)
+    assert intent == {
+        "tool_name": "press_key",
+        "arguments": {"key": "enter"},
+    }
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "How do I type in Python?",
+        "What does the keyboard do?",
+        "Can you explain typing?",
+    ],
+)
+def test_ordinary_type_questions_are_not_desktop_commands(message):
+    assert detect_desktop_intent(message) is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Could you please type ERO VICE test 1 to 3?",
+        "TAP IRROW WISE TEST 1-2-3 Thanks for watching!",
+    ],
+)
+def test_ambiguous_irru_asr_substitution_requests_clarification(message):
+    intent = detect_desktop_intent(message)
+    assert intent["tool_name"] == "desktop_needs_clarification"
+    assert "couldn't confidently recognize" in intent["arguments"]["message"]
+
+
 def test_select_copy_and_describe_intents():
     assert detect_desktop_intent("Select all and copy.")["tool_name"] == "select_and_copy"
     assert detect_desktop_intent(

@@ -552,3 +552,23 @@ def test_tool_execution_failure_never_reports_success(monkeypatch):
     assert result["response"] == (
         "I couldn't complete that request: ydotool daemon unavailable"
     )
+
+
+def test_ambiguous_irru_asr_substitution_does_not_execute(monkeypatch):
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: {"status": "UNKNOWN", "fact": None},
+    )
+    monkeypatch.setattr(
+        "app.response_router.handle_tool_request",
+        lambda question, intent=None: {
+            "status": "NEEDS_CLARIFICATION",
+            "tool_name": "desktop_needs_clarification",
+            "response": "Please repeat the command.",
+        },
+    )
+    result = route_request(
+        "Could you please type ERO VICE test 1 to 3?"
+    )
+    assert result["status"] == "NEEDS_CLARIFICATION"
+    assert result["response"] == "Please repeat the command."
