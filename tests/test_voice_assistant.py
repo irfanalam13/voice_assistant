@@ -623,6 +623,43 @@ def test_voice_clarification_status_is_not_unexpected(monkeypatch, capsys):
     assert "Clarification needed." in capsys.readouterr().out
 
 
+def test_voice_logs_never_include_sensitive_typed_text(monkeypatch, capsys):
+    from app import response_router
+
+    monkeypatch.setattr(
+        response_router,
+        "retrieve_fact",
+        lambda question: {"status": "UNKNOWN", "fact": None},
+    )
+    monkeypatch.setitem(
+        registry.TOOLS["type_text"],
+        "function",
+        lambda text, confirmed=False: {
+            "success": True,
+            "input_sent": True,
+            "message": "Typing input sent.",
+        },
+    )
+    _stub_recorded_voice_routing(
+        monkeypatch,
+        "Type super-secret-password.",
+    )
+
+    assistant._process_recorded_audio("audio.wav")
+    output = capsys.readouterr().out
+    assert "VOICE_TRANSCRIBED" in output
+    assert "TOOL_INTENT_DETECTED" in output
+    assert "TOOL_EXECUTION_STARTED" in output
+    assert "TOOL_EXECUTION_COMPLETED" in output
+    assert "super-secret-password" not in output
+
+
+def test_speak_response_logs_voice_response_spoken(monkeypatch, capsys):
+    monkeypatch.setattr(assistant, "speak", lambda response: None)
+    assistant._speak_response("Done.")
+    assert "VOICE_RESPONSE_SPOKEN" in capsys.readouterr().out
+
+
 def test_empty_transcription_does_not_save_empty_messages(monkeypatch):
     saved, routed = _stub_voice_pipeline(monkeypatch, transcriptions=["  "])
 

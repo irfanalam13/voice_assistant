@@ -10,6 +10,7 @@ from app.tools.desktop_control.safety import (
     validate_text,
 )
 from app.tools.desktop_control import capabilities
+from app.tools.desktop_control.wayland_backend import YdotoolWaylandBackend
 
 
 class FakeBackend:
@@ -126,6 +127,126 @@ def test_exception_releases_inputs():
     with pytest.raises(RuntimeError, match="backend failed"):
         controller.move_relative(1, 1)
     assert backend.calls[-1] == ("release",)
+
+
+def test_keyboard_success_result_has_structured_execution_metadata():
+    backend = FakeBackend()
+    controller = DesktopController(backend)
+    controller.start()
+    result = controller.press_key("enter")
+    assert result.success is True
+    assert result.data["tool_name"] == "press_key"
+    assert result.data["action_attempted"] == "press_key"
+    assert result.data["backend_command_result"]["status"] == "success"
+    assert result.data["input_visually_verified"] is False
+    assert result.data["input_verification_status"] == "not_verified"
+
+
+def test_keyboard_failure_is_not_visually_verified():
+    class FailingKeyboardBackend(FakeBackend):
+        def press_key(self, key):
+            raise RuntimeError("ydotool failed")
+
+    controller = DesktopController(FailingKeyboardBackend())
+    controller.start()
+    with pytest.raises(RuntimeError, match="ydotool failed"):
+        controller.press_key("enter")
+
+
+def test_ydotool_missing_executable(monkeypatch):
+    backend = YdotoolWaylandBackend()
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.shutil.which",
+        lambda name: None,
+    )
+    with pytest.raises(RuntimeError, match="ydotool is not installed"):
+        backend._run("key", "28:1", "28:0")
+
+
+def test_ydotool_missing_socket(monkeypatch):
+    backend = YdotoolWaylandBackend()
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.shutil.which",
+        lambda name: "/usr/bin/ydotool",
+    )
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.Path.exists",
+        lambda self: False,
+    )
+    with pytest.raises(RuntimeError, match="daemon socket is unavailable"):
+        backend._run("key", "28:1", "28:0")
+
+
+def test_ydotool_timeout_is_runtime_error(monkeypatch):
+    backend = YdotoolWaylandBackend()
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.shutil.which",
+        lambda name: "/usr/bin/ydotool",
+    )
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.Path.exists",
+        lambda self: True,
+    )
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(["ydotool"], 15)
+
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.subprocess.run",
+        timeout,
+    )
+    with pytest.raises(RuntimeError, match="timed out"):
+        backend._run("key", "28:1", "28:0")
+
+
+def test_ydotool_success_returns_structured_command_result(monkeypatch):
+    backend = YdotoolWaylandBackend()
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.shutil.which",
+        lambda name: "/usr/bin/ydotool",
+    )
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.Path.exists",
+        lambda self: True,
+    )
+
+    class Success:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.subprocess.run",
+        lambda *args, **kwargs: Success(),
+    )
+    result = backend._run("key", "28:1", "28:0")
+    assert result["input_sent"] is True
+    assert result["command_result"]["status"] == "success"
+    assert result["command_result"]["returncode"] == 0
+
+
+def test_ydotool_nonzero_exit_is_runtime_error(monkeypatch):
+    backend = YdotoolWaylandBackend()
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.shutil.which",
+        lambda name: "/usr/bin/ydotool",
+    )
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.Path.exists",
+        lambda self: True,
+    )
+
+    class Failed:
+        returncode = 1
+        stdout = ""
+        stderr = "daemon unavailable"
+
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.subprocess.run",
+        lambda *args, **kwargs: Failed(),
+    )
+    with pytest.raises(RuntimeError, match="daemon unavailable"):
+        backend._run("key", "28:1", "28:0")
 
 
 def _capability_env(monkeypatch, session="wayland"):

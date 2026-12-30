@@ -252,7 +252,7 @@ def _build_tool_route_result(tool_result: dict) -> dict:
             "tool_name": tool_result["tool_name"],
             "tool_result": tool_result["result"],
         }
-    return {
+    result = {
         "status": "TOOL_ERROR",
         "response": (
             "I couldn't complete that request: "
@@ -260,6 +260,9 @@ def _build_tool_route_result(tool_result: dict) -> dict:
         ),
         "tool_name": tool_result["tool_name"],
     }
+    if tool_result.get("execution") is not None:
+        result["execution"] = tool_result["execution"]
+    return result
 
 
 
@@ -284,6 +287,18 @@ def route_request(
     if incomplete_calculation is None:
         intent = detect_tool_intent(question)
         if intent is not None:
+            safe_arguments = {
+                key: (
+                    f"length={len(value)}"
+                    if key == "text" and isinstance(value, str)
+                    else value
+                )
+                for key, value in intent["arguments"].items()
+            }
+            print(
+                f"TOOL_INTENT_DETECTED tool={intent['tool_name']} "
+                f"arguments={safe_arguments}"
+            )
             tool_result = handle_tool_request(question, intent)
             if tool_result is not None:
                 return _build_tool_route_result(tool_result)

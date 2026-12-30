@@ -68,19 +68,40 @@ class YdotoolWaylandBackend:
             )
         env = os.environ.copy()
         env["YDOTOOL_SOCKET"] = self._socket
-        completed = subprocess.run(
-            [executable, *args],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
+        try:
+            completed = subprocess.run(
+                [executable, *args],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError("ydotool input command timed out.") from error
+        except PermissionError as error:
+            raise RuntimeError(
+                "ydotool input command permission was denied."
+            ) from error
+        except OSError as error:
+            raise RuntimeError(
+                f"ydotool input command could not start: {error}"
+            ) from error
         if completed.returncode != 0:
             raise RuntimeError(
                 completed.stderr.strip() or "ydotool input command failed."
             )
-        return {"input_sent": True}
+        command = args[0] if args else "unknown"
+        return {
+            "input_sent": True,
+            "command_result": {
+                "status": "success",
+                "command": command,
+                "returncode": completed.returncode,
+                "stdout": completed.stdout.strip(),
+                "stderr": completed.stderr.strip(),
+            },
+        }
 
     def move_relative(self, dx: int, dy: int) -> dict:
         return self._run("mousemove", "-x", str(dx), "-y", str(dy))

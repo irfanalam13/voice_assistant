@@ -115,3 +115,21 @@ def test_dispatch_desktop_capabilities_through_registered_tool(monkeypatch):
     assert result["status"] == "SUCCESS"
     assert result["tool_name"] == "get_desktop_capabilities"
     assert result["result"] == expected
+
+
+def test_dispatch_keyboard_error_has_structured_execution(monkeypatch):
+    from app.tools import registry
+
+    monkeypatch.setitem(
+        registry.TOOLS["press_key"],
+        "function",
+        lambda key: (_ for _ in ()).throw(
+            RuntimeError("ydotool daemon unavailable")
+        ),
+    )
+    result = handle_tool_request("Press Enter.")
+    assert result["status"] == "ERROR"
+    assert result["execution"]["tool_name"] == "press_key"
+    assert result["execution"]["success"] is False
+    assert result["execution"]["input_visually_verified"] is False
+    assert result["execution"]["backend_command_result"]["status"] == "failed"

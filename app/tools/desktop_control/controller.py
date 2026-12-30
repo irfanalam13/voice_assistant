@@ -78,12 +78,28 @@ class DesktopController:
 
     def _action_result(self, action, result, message):
         sent = bool(result.get("input_sent"))
+        backend_result = result.get("command_result")
+        if backend_result is None:
+            backend_result = {
+                "status": "success" if sent else "failed",
+                "input_sent": sent,
+            }
         return ActionResult(
             sent,
             action,
             sent,
             False,
             message if sent else "The desktop backend did not confirm input was sent.",
+            data={
+                "tool_name": action,
+                "action_attempted": action,
+                "backend_command_result": backend_result,
+                "success": sent,
+                "error": None,
+                "input_sent": sent,
+                "input_visually_verified": False,
+                "input_verification_status": "not_verified",
+            },
         )
 
     def status(self):

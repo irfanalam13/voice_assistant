@@ -1,5 +1,7 @@
 
 from pathlib import Path
+import re
+from time import perf_counter
 
 from app.audio.recorder import (
     AUDIO_SETTINGS,
@@ -171,8 +173,13 @@ def _process_terminal_command(
 def _speak_response(response: str) -> None:
     """Speak a response without allowing an audio-output failure to end a turn."""
     try:
+        started = perf_counter()
         with measure_stage("tts_total_inclusive"):
             speak(response)
+        print(
+            "VOICE_RESPONSE_SPOKEN "
+            f"elapsed_ms={(perf_counter() - started) * 1000:.1f}"
+        )
     except Exception as error:
         print(f"Warning: Text-to-speech failed: {error}")
 
@@ -226,8 +233,16 @@ def _process_recorded_audio(
         print(f"Warning: No speech was transcribed: {error}")
         recognized_text = ""
 
+    print(
+        "VOICE_TRANSCRIBED "
+        f"characters={len(recognized_text.strip())}"
+    )
+
     print("\nYOU:")
-    print(recognized_text)
+    if re.match(r"^type\s+", recognized_text.strip(), re.I):
+        print("[desktop typing command redacted]")
+    else:
+        print(recognized_text)
 
     if not recognized_text or not recognized_text.strip():
         print("\nIRRU:")
