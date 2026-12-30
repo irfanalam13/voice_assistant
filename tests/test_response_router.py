@@ -554,6 +554,32 @@ def test_tool_execution_failure_never_reports_success(monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("verified", "visually verified"),
+        ("not_verified", "Visual verification was not confirmed"),
+        ("verification_unavailable", "Visual verification unavailable"),
+        ("failed", "Desktop action failed"),
+    ],
+)
+def test_desktop_visual_verification_response(status, expected):
+    response = build_tool_response({
+        "status": "SUCCESS",
+        "tool_name": "type_text",
+        "result": {
+            "success": True,
+            "input_sent": True,
+            "message": "Typing input sent.",
+            "data": {
+                "input_verification_status": status,
+                "verification_reason": "Test reason",
+            },
+        },
+    })
+    assert expected in response
+
+
 def test_ambiguous_irru_asr_substitution_does_not_execute(monkeypatch):
     monkeypatch.setattr(
         "app.response_router.retrieve_fact",

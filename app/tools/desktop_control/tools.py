@@ -1,6 +1,7 @@
 from app.tools.desktop_control.controller import desktop_controller
 from app.tools.desktop_control.screen_capture import capture_screen
 from app.tools.desktop_control.visual_grounding import describe_screen, locate_text
+from app.tools.desktop_control.visual_verification import execute_verified
 
 
 def get_desktop_capabilities() -> dict:
@@ -90,11 +91,19 @@ def move_pointer(x: int | None = None, y: int | None = None, dx: int | None = No
 
 
 def click_pointer(button: str = "left", count: int = 1, confirmed: bool = False) -> dict:
-    return vars(desktop_controller.click(button, count, confirmed))
+    result = execute_verified(
+        "click_pointer",
+        lambda: desktop_controller.click(button, count, confirmed),
+    )
+    return vars(result)
 
 
 def scroll_pointer(steps: int) -> dict:
-    return vars(desktop_controller.scroll(steps))
+    result = execute_verified(
+        "scroll_pointer",
+        lambda: desktop_controller.scroll(steps),
+    )
+    return vars(result)
 
 
 def drag_pointer(x1: int, y1: int, x2: int, y2: int, confirmed: bool = False) -> dict:
@@ -102,11 +111,21 @@ def drag_pointer(x1: int, y1: int, x2: int, y2: int, confirmed: bool = False) ->
 
 
 def desktop_type_text(text: str, confirmed: bool = False) -> dict:
-    return vars(desktop_controller.type_text(text, confirmed))
+    result = execute_verified(
+        "type_text",
+        lambda: desktop_controller.type_text(text, confirmed),
+        payload=text,
+    )
+    return vars(result)
 
 
 def desktop_press_key(key: str, confirmed: bool = False) -> dict:
-    return vars(desktop_controller.press_key(key, confirmed))
+    result = execute_verified(
+        "press_key",
+        lambda: desktop_controller.press_key(key, confirmed),
+        key=key,
+    )
+    return vars(result)
 
 
 def select_and_copy() -> dict:

@@ -73,5 +73,6 @@ def handle_tool_request(
                 "input_sent": False,
                 "input_visually_verified": False,
                 "input_verification_status": "not_verified",
+                "verification_reason": str(error),
             },
         }

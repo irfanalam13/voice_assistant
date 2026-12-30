@@ -152,6 +152,27 @@ def build_tool_response(tool_result: dict) -> str:
             if isinstance(result, dict) and not result.get("supported"):
                 return result.get("message", "Screen capture is unsupported.")
         if isinstance(result, dict):
+            verification = result.get("data", {})
+            if isinstance(verification, dict):
+                status = verification.get("input_verification_status")
+                reason = verification.get("verification_reason")
+                if status == "verified":
+                    return "Desktop input sent and visually verified."
+                if status == "not_verified":
+                    return (
+                        "Desktop input sent. Visual verification was not "
+                        f"confirmed: {reason or 'insufficient evidence'}."
+                    )
+                if status == "verification_unavailable":
+                    return (
+                        "Desktop input sent. Visual verification unavailable: "
+                        f"{reason or 'capture or OCR unavailable'}."
+                    )
+                if status == "failed":
+                    return (
+                        "Desktop action failed: "
+                        f"{reason or 'input was not confirmed'}."
+                    )
             if tool_name == "describe_desktop_screen" and result.get("text"):
                 return str(result["text"])
             if result.get("message"):

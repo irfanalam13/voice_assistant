@@ -95,3 +95,47 @@ def describe_screen(screen_capture: dict) -> dict:
     if not text:
         return {"success": False, "reason": "No readable text was observed."}
     return {"success": True, "text": text, "verified_observation": True}
+
+
+def observe_screen_layout(screen_capture: dict) -> dict:
+    if not screen_capture.get("success") or not screen_capture.get("path"):
+        return {"success": False, "reason": "No fresh supported screenshot observation."}
+    captured_at = screen_capture.get("captured_at")
+    if not isinstance(captured_at, (int, float)) or time.time() - captured_at > 5:
+        return {"success": False, "reason": "No fresh supported screenshot observation."}
+    path = Path(screen_capture["path"])
+    completed = subprocess.run(
+        ["tesseract", str(path), "stdout", "--psm", "11", "tsv"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if completed.returncode != 0:
+        return {
+            "success": False,
+            "reason": completed.stderr.strip() or "Local OCR failed.",
+        }
+    rows = []
+    reader = csv.DictReader(completed.stdout.splitlines(), delimiter="\t")
+    for row in reader:
+        text = (row.get("text") or "").strip()
+        if not text:
+            continue
+        try:
+            rows.append({
+                "text": text,
+                "confidence": float(row.get("conf") or -1),
+                "left": int(row["left"]),
+                "top": int(row["top"]),
+                "width": int(row["width"]),
+                "height": int(row["height"]),
+            })
+        except (TypeError, ValueError, KeyError):
+            continue
+    return {
+        "success": True,
+        "text": " ".join(row["text"] for row in rows),
+        "rows": rows,
+        "verified_observation": True,
+    }
