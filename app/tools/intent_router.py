@@ -265,6 +265,18 @@ def detect_desktop_intent(message: str) -> dict | None:
     text = message.strip()
     lower = text.lower()
 
+    capability_patterns = [
+        r"\b(?:get|check|show|report)\s+(?:irru\s+)?(?:desktop(?:[- ]control)?\s+)?capabilities\b",
+        r"\b(?:check|verify)\s+(?:desktop(?:[- ]control)?\s+)?(?:control\s+)?availability\b",
+        r"\b(?:is|are)\s+(?:desktop(?:[- ]control)?|irru desktop(?:[- ]control)?)\s+(?:ready|available|working)\b",
+        r"\b(?:can|could)\s+(?:you|irru)\s+(?:control|operate|use)\s+(?:my\s+)?(?:mouse(?:\s+and\s+keyboard)?|keyboard(?:\s+and\s+mouse)?)(?:\s+and\s+keyboard)?\b",
+        r"\b(?:check|verify)\s+(?:whether\s+)?(?:mouse|keyboard|mouse\s+and\s+keyboard|keyboard\s+and\s+mouse)(?:\s+control)?\s+(?:is\s+)?(?:available|working|ready)\b",
+        r"\b(?:is|are)\s+(?:screen capture|screenshot|portal screenshot)\s+(?:available|ready|working)\b",
+        r"\bwhat\s+(?:desktop(?:[- ]control)?\s+)?backend\s+(?:are\s+you|is\s+irru)\s+(?:using|on)\b",
+    ]
+    if any(re.search(pattern, lower) for pattern in capability_patterns):
+        return {"tool_name": "get_desktop_capabilities", "arguments": {}}
+
     if re.search(r"\b(stop controlling (?:the )?(?:computer|desktop)|irru stop|stop desktop)\b", lower):
         return {"tool_name": "stop_desktop_control", "arguments": {}}
     if re.search(r"\b(start controlling (?:the )?(?:computer|desktop)|irru start|start desktop)\b", lower):

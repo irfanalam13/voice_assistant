@@ -31,7 +31,15 @@ def build_tool_response(tool_result: dict) -> str:
     """Convert a tool result into a natural-language response."""
 
     tool_name = tool_result["tool_name"]
-    result = tool_result["result"]
+    if tool_result.get("status") == "ERROR":
+        error = tool_result.get("error", "Unknown error")
+        if tool_name == "get_desktop_capabilities":
+            return f"Desktop capability check failed: {error}"
+        return f"Tool failed: {error}"
+    result = tool_result.get("result")
+
+    if tool_name == "get_desktop_capabilities":
+        return _build_desktop_capabilities_response(result)
 
     if tool_name == "calculator":
         return f"The result is {result}."
@@ -150,6 +158,81 @@ def build_tool_response(tool_result: dict) -> str:
         return "Desktop control result received."
 
     return "The tool completed successfully."
+
+
+def _status_text(value, true_text="Available", false_text="Unavailable"):
+    if value is True:
+        return true_text
+    if value is False:
+        return false_text
+    return "Unknown"
+
+
+def _build_desktop_capabilities_response(result) -> str:
+    if not isinstance(result, dict):
+        return "Desktop capability report unavailable: the tool returned no dictionary."
+
+    def value(key, fallback="Unknown"):
+        item = result.get(key)
+        return fallback if item is None or item == "" else str(item)
+
+    input_status = str(result.get("input_verification_status", "unknown")).lower()
+    input_verification = {
+        "verified": "Verified",
+        "not_verified": "Not yet verified",
+        "failed": "Verification failed",
+        "unknown": "Unknown",
+    }.get(input_status, value("input_verification_status"))
+
+    portal_available = result.get("screenshot_portal_available")
+    if portal_available is None:
+        portal_available = result.get("screen_capture")
+    portal_text = _status_text(portal_available)
+    permission = str(result.get("screenshot_permission_status", "unknown")).lower()
+    permission_text = {
+        "unknown": "permission unknown/not tested",
+        "not_tested": "permission unknown/not tested",
+        "granted": "permission granted",
+        "denied": "permission denied",
+        "cancelled": "permission cancelled",
+    }.get(permission, f"permission {value('screenshot_permission_status')}")
+    if portal_available is True:
+        portal_text = f"{portal_text}, {permission_text}"
+
+    daemon = result.get("daemon_reachable")
+    if daemon is True:
+        daemon_text = "Reachable"
+    elif daemon is False:
+        daemon_text = "Unavailable"
+    else:
+        daemon_text = "Unknown"
+    if result.get("daemon_socket_exists") is False:
+        daemon_text = "Socket missing"
+
+    input_ready = result.get("input_backend_ready")
+    if input_ready is None:
+        input_ready = result.get("mouse_keyboard")
+    input_ready_text = _status_text(
+        input_ready,
+        true_text="Ready",
+        false_text="Not ready",
+    )
+
+    lines = [
+        "Desktop capability report:",
+        f"Platform: {value('platform')}",
+        f"Session: {value('session_type')}",
+        f"Input backend: {value('backend')}",
+        f"ydotool: {_status_text(result.get('ydotool_installed'), 'Installed', 'Unavailable')}",
+        f"Daemon: {daemon_text}",
+        f"Daemon socket: {value('daemon_socket')}",
+        f"uinput device: {_status_text(result.get('uinput_exists', result.get('uinput')), 'Available', 'Unavailable')}",
+        f"Mouse and keyboard prerequisites: {input_ready_text}",
+        f"Actual input injection: {input_verification}",
+        f"Screenshot portal: {portal_text}",
+        f"OCR: {_status_text(result.get('tesseract_installed', result.get('visual_grounding')), 'Tesseract installed', 'Unavailable')}",
+    ]
+    return "\n".join(lines)
 
 
 

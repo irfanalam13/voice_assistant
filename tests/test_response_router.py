@@ -1,7 +1,7 @@
 
 import pytest
 
-from app.response_router import route_request
+from app.response_router import build_tool_response, route_request
 
 
 @pytest.fixture(autouse=True)
@@ -375,3 +375,77 @@ def test_open_application_request_uses_tool_not_llm(monkeypatch):
     assert result["status"] == "TOOL_EXECUTED"
     assert result["tool_name"] == "open_application"
     assert result["response"] == "Opened Google Chrome."
+
+
+def test_capability_response_formats_actual_values():
+    response = build_tool_response({
+        "status": "SUCCESS",
+        "tool_name": "get_desktop_capabilities",
+        "result": {
+            "platform": "linux",
+            "session_type": "wayland",
+            "backend": "ydotool-uinput",
+            "ydotool_installed": True,
+            "daemon_reachable": True,
+            "daemon_socket": "/tmp/test-socket",
+            "daemon_socket_exists": True,
+            "uinput_exists": True,
+            "input_backend_ready": True,
+            "input_injection_verified": False,
+            "input_verification_status": "not_verified",
+            "screenshot_portal_available": True,
+            "screenshot_permission_status": "unknown",
+            "tesseract_installed": True,
+        },
+    })
+    assert "Platform: linux" in response
+    assert "Daemon socket: /tmp/test-socket" in response
+    assert "Actual input injection: Not yet verified" in response
+    assert "Screenshot portal: Available, permission unknown/not tested" in response
+    assert "OCR: Tesseract installed" in response
+    assert "Verified" not in response.replace("Actual input injection: Not yet verified", "")
+
+
+def test_capability_response_missing_fields_safe():
+    response = build_tool_response({
+        "status": "SUCCESS",
+        "tool_name": "get_desktop_capabilities",
+        "result": {},
+    })
+    assert "Desktop capability report:" in response
+    assert "Unknown" in response
+
+
+def test_capability_error_surfaced():
+    response = build_tool_response({
+        "status": "ERROR",
+        "tool_name": "get_desktop_capabilities",
+        "error": "Capability probe failed",
+    })
+    assert response == "Desktop capability check failed: Capability probe failed"
+
+
+def test_capability_request_does_not_fall_through_to_llm(monkeypatch):
+    monkeypatch.setattr(
+        "app.response_router.retrieve_fact",
+        lambda question: {"status": "NOT_PERSONAL", "fact": None},
+    )
+    monkeypatch.setattr(
+        "app.response_router.handle_tool_request",
+        lambda question: {
+            "status": "SUCCESS",
+            "tool_name": "get_desktop_capabilities",
+            "result": {
+                "platform": "linux",
+                "input_verification_status": "not_verified",
+                "screenshot_permission_status": "unknown",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        "app.response_router.generate_response",
+        lambda *args, **kwargs: pytest.fail("LLM must not handle capability request"),
+    )
+    result = route_request("Check desktop control availability.")
+    assert result["status"] == "TOOL_EXECUTED"
+    assert "Desktop capability report:" in result["response"]

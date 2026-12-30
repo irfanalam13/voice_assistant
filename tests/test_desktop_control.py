@@ -8,6 +8,7 @@ from app.tools.desktop_control.safety import (
     validate_scroll_steps,
     validate_text,
 )
+from app.tools.desktop_control import capabilities
 
 
 class FakeBackend:
@@ -124,3 +125,103 @@ def test_exception_releases_inputs():
     with pytest.raises(RuntimeError, match="backend failed"):
         controller.move_relative(1, 1)
     assert backend.calls[-1] == ("release",)
+
+
+def _capability_env(monkeypatch, session="wayland"):
+    monkeypatch.setenv("XDG_SESSION_TYPE", session)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Test Desktop")
+    monkeypatch.setenv("YDOTOOL_SOCKET", "/tmp/test-ydotool")
+    monkeypatch.setattr(capabilities.os, "getuid", lambda: 1000)
+    monkeypatch.setattr(capabilities.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(capabilities.importlib.util, "find_spec", lambda name: object())
+
+
+def test_capabilities_missing_ydotool(monkeypatch):
+    _capability_env(monkeypatch)
+    monkeypatch.setattr(capabilities.shutil, "which", lambda name: None)
+    monkeypatch.setattr(capabilities.Path, "exists", lambda self: str(self) in {
+        "/tmp/test-ydotool", "/dev/uinput",
+    })
+    monkeypatch.setattr(capabilities.os, "access", lambda *args: True)
+
+    class Reachable:
+        def settimeout(self, timeout): pass
+        def connect(self, path): pass
+        def close(self): pass
+
+    monkeypatch.setattr(capabilities.unix_socket, "socket", lambda *args: Reachable())
+    result = capabilities.detect_desktop_capabilities()
+    assert result["ydotool_installed"] is False
+    assert result["input_backend_ready"] is False
+    assert result["input_injection_verified"] is False
+    assert result["input_verification_status"] == "not_verified"
+
+
+def test_capabilities_missing_socket(monkeypatch):
+    _capability_env(monkeypatch)
+    monkeypatch.setattr(capabilities.shutil, "which", lambda name: "/usr/bin/ydotool")
+    monkeypatch.setattr(capabilities.Path, "exists", lambda self: str(self) == "/dev/uinput")
+    monkeypatch.setattr(capabilities.os, "access", lambda *args: True)
+    result = capabilities.detect_desktop_capabilities()
+    assert result["daemon_socket_exists"] is False
+    assert result["daemon_reachable"] is False
+    assert result["input_backend_ready"] is False
+
+
+def test_capabilities_unreachable_socket(monkeypatch):
+    _capability_env(monkeypatch)
+    monkeypatch.setattr(capabilities.shutil, "which", lambda name: "/usr/bin/ydotool")
+    monkeypatch.setattr(capabilities.Path, "exists", lambda self: str(self) in {
+        "/tmp/test-ydotool", "/dev/uinput",
+    })
+    monkeypatch.setattr(capabilities.os, "access", lambda *args: True)
+
+    class Unreachable:
+        def settimeout(self, timeout): pass
+        def connect(self, path): raise OSError("unreachable")
+        def close(self): pass
+
+    monkeypatch.setattr(capabilities.unix_socket, "socket", lambda *args: Unreachable())
+    result = capabilities.detect_desktop_capabilities()
+    assert result["daemon_socket_exists"] is True
+    assert result["daemon_reachable"] is False
+    assert result["input_backend_ready"] is False
+
+
+def test_uinput_exists_does_not_verify_injection(monkeypatch):
+    _capability_env(monkeypatch)
+    monkeypatch.setattr(capabilities.shutil, "which", lambda name: "/usr/bin/ydotool")
+    monkeypatch.setattr(capabilities.Path, "exists", lambda self: str(self) in {
+        "/tmp/test-ydotool", "/dev/uinput",
+    })
+    monkeypatch.setattr(capabilities.os, "access", lambda *args: True)
+
+    class Reachable:
+        def settimeout(self, timeout): pass
+        def connect(self, path): pass
+        def close(self): pass
+
+    monkeypatch.setattr(capabilities.unix_socket, "socket", lambda *args: Reachable())
+    result = capabilities.detect_desktop_capabilities()
+    assert result["uinput_exists"] is True
+    assert result["input_backend_ready"] is True
+    assert result["input_injection_verified"] is False
+    assert result["input_verification_status"] == "not_verified"
+
+
+def test_tesseract_and_screenshot_permission_are_independent(monkeypatch):
+    _capability_env(monkeypatch)
+    monkeypatch.setattr(
+        capabilities.shutil,
+        "which",
+        lambda name: "/usr/bin/tesseract" if name == "tesseract" else None,
+    )
+    monkeypatch.setattr(capabilities.Path, "exists", lambda self: False)
+    result = capabilities.detect_desktop_capabilities()
+    assert result["tesseract_installed"] is True
+    assert result["visual_grounding"] is True
+    assert result["screenshot_portal_available"] is True
+    assert result["screen_capture_verified"] is False
+    assert result["screen_capture_status"] == "not_tested"
+    assert result["screenshot_permission_status"] == "unknown"

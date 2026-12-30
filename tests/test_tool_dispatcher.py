@@ -92,3 +92,26 @@ def test_dispatch_confirmation_runtime_error():
     assert result["status"] == "ERROR"
     assert result["tool_name"] == "locate_and_click_desktop_text"
     assert "confirmation" in result["error"].lower()
+
+
+def test_dispatch_desktop_capabilities_through_registered_tool(monkeypatch):
+    from app.tools import registry
+
+    expected = {
+        "platform": "linux",
+        "input_backend_ready": True,
+        "input_injection_verified": False,
+        "input_verification_status": "not_verified",
+        "screenshot_permission_status": "unknown",
+    }
+    monkeypatch.setitem(
+        registry.TOOLS["get_desktop_capabilities"],
+        "function",
+        lambda: expected,
+    )
+
+    result = handle_tool_request("Get desktop capabilities.")
+
+    assert result["status"] == "SUCCESS"
+    assert result["tool_name"] == "get_desktop_capabilities"
+    assert result["result"] == expected
