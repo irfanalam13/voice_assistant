@@ -116,10 +116,16 @@ class YdotoolWaylandBackend:
         return self._run("click", "--repeat", str(count), "--next-delay", "50", code)
 
     def scroll(self, dx: int, dy: int) -> dict:
-        if dx:
-            self._run("mousemove", "--wheel", "-x", str(dx))
-        if dy:
-            self._run("mousemove", "--wheel", "-y", str(dy))
+        if dx == 0 and dy == 0:
+            return {"input_sent": True}
+        self._run(
+            "mousemove",
+            "--wheel",
+            "-x",
+            str(dx),
+            "-y",
+            str(dy),
+        )
         return {"input_sent": True}
 
     def drag(self, x1: int, y1: int, x2: int, y2: int) -> dict:

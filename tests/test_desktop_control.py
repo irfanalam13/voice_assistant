@@ -297,6 +297,62 @@ def test_ydotool_success_returns_structured_command_result(monkeypatch):
     assert result["command_result"]["returncode"] == 0
 
 
+def test_ydotool_scroll_uses_both_wheel_axes_and_configured_socket(
+    monkeypatch,
+):
+    monkeypatch.setenv("YDOTOOL_SOCKET", "/tmp/test-ydotool")
+    backend = YdotoolWaylandBackend()
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.shutil.which",
+        lambda name: "/usr/bin/ydotool",
+    )
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.Path.exists",
+        lambda self: True,
+    )
+    calls = []
+
+    class Success:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs))
+        return Success()
+
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.subprocess.run",
+        fake_run,
+    )
+    result = backend.scroll(0, -3)
+    assert result["input_sent"] is True
+    assert calls[0][0] == [
+        "/usr/bin/ydotool",
+        "mousemove",
+        "--wheel",
+        "-x",
+        "0",
+        "-y",
+        "-3",
+    ]
+    assert calls[0][1]["env"]["YDOTOOL_SOCKET"] == "/tmp/test-ydotool"
+    assert calls[0][1]["check"] is False
+    assert "shell" not in calls[0][1]
+    run_result = backend._run("key", "28:1", "28:0")
+    assert run_result["input_sent"] is True
+    assert calls[1][1]["env"]["YDOTOOL_SOCKET"] == "/tmp/test-ydotool"
+
+
+def test_ydotool_scroll_zero_axes_remains_noop(monkeypatch):
+    backend = YdotoolWaylandBackend()
+    monkeypatch.setattr(
+        "app.tools.desktop_control.wayland_backend.subprocess.run",
+        lambda *args, **kwargs: pytest.fail("subprocess must not run"),
+    )
+    assert backend.scroll(0, 0) == {"input_sent": True}
+
+
 def test_ydotool_nonzero_exit_is_runtime_error(monkeypatch):
     backend = YdotoolWaylandBackend()
     monkeypatch.setattr(
